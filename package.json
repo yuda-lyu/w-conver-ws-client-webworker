@@ -1,10 +1,10 @@
 {
   "name": "w-converws-client-webworker",
-  "version": "1.0.111",
+  "version": "1.0.112",
   "description": "以Web Worker執行w-converws用戶端之瀏覽器端套件",
   "main": "dist/w-converws-client-webworker.umd.js",
   "dependencies": {
-    "w-converws": "^1.0.116",
+    "w-converws": "^1.0.117",
     "wsemi": "^1.9.113"
   },
   "devDependencies": {
