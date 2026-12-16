@@ -1,11 +1,11 @@
 {
   "name": "w-converws-client-webworker",
-  "version": "1.0.113",
+  "version": "1.0.114",
   "description": "以Web Worker執行w-converws用戶端之瀏覽器端套件",
   "main": "dist/w-converws-client-webworker.umd.js",
   "dependencies": {
-    "w-converws": "^1.0.118",
-    "wsemi": "^1.9.115"
+    "w-converws": "^1.0.119",
+    "wsemi": "^1.9.116"
   },
   "devDependencies": {
     "promise-polyfill": "^8.3.0",
