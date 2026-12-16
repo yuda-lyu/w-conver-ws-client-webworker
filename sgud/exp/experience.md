@@ -33,10 +33,36 @@
 - 測試不可用全域 `structuredClone` 模擬 `postMessage`:Node 的 `structuredClone(new Event('x'))` 回 `{}` 而不拋錯,與真實 `postMessage` 不同;改用 `worker_threads` 的 `MessageChannel`(`port1.postMessage` 拋 `DataCloneError`,`receiveMessageOnPort(port2)` 取複製結果)。「不可複製」之觸發值用真實的 WebSocket 錯誤事件(Node 全域 `WebSocket` 連至無人監聽之埠取得;單純 `new Event()` 在 Node 可複製,不具代表性),並以前提案確認它確實不可複製。
 - 以 `vm` 載入 `src/webworker.mjs` 時,被測碼內之 `Error` 是沙箱領域之 `Error`;測試要構造「`instanceof Error` 成立」之物件,須在沙箱內以 `vm.runInContext('new RangeError(...)', sandbox)` 建立,從主領域傳入之 `Error` 不成立。純物件判斷改用 `Object.prototype.toString`(跨領域有效)。
 
-## 八、`toCloneable` 取捨:只在失敗時轉換,範圍限於實際會送出之形狀
+## 八、`toCloneable` 取捨:只在失敗時轉換,範圍限於實際會送出之形狀(2026-12 改版後 `error` 值為字串,`toCloneable` 已移除)
 
 第一版(122 行)對每則 `error` 訊息恆轉換,並處理循環參照、`Map`/`Set`、getter 拋錯、`__proto__`、跨領域等;主控複審認為對需求過度泛化。精簡版(約 40 行)改為:正常路徑原樣 `postMessage`,僅其拋例外時才轉換(`Event`→`type`、`Error`→`message`、函數→`'[Function]'`、其餘→`String(值)`,陣列與純物件逐欄遞迴,10 層為限,以 `Object.create(null)` 承接使 `__proto__` 鍵如一般鍵)。代價:**可複製之 `Error` 不轉換**,故 `err` 在支援複製 `Error` 之瀏覽器為 `Error` 物件、否則為其 `message` 字串(已寫入 JSDoc 與 README);`Date`、`Map` 等僅在整則訊息已不可複製時才被轉成字串,因為實際會送出之資料(伺服器 JSON 與 `{ msg, err }`)本來就不含這些型別。
 
-## 九、在真瀏覽器驗證之作法(不新增依賴)
+## 九、在真瀏覽器驗證之作法
 
-本套件無 e2e、`devDependencies` 無瀏覽器套件。探測腳本(放 `./tmp/`)可借用兄弟套件已安裝之 `playwright-core`(以絕對路徑 `import`,不寫進本套件 `package.json`)與本機已下載之 headless Chromium,起一個 `http` 伺服器提供頁面與 `dist/*.umd.js`、一個 `w-converws` 伺服器,頁面以 `page.evaluate` 建立 `window['w-converws-client-webworker']` 後監聽事件;以 `page.on('pageerror')` 擷取 worker 內未捕捉之例外。headless 不開視窗。
+2026-12 起本套件以 `w-playwright`(devDependency)起受管之 headless Chromium,測試為 `test/api-browser.test.mjs`:`http` 伺服器提供頁面與 `dist/*.umd.js`,頁面以 `page.evaluate` 呼叫介面,伺服端用 `test/tools/wsServer.mjs`;瀏覽器以 `--host-resolver-rules` 使外部主機無法解析。改 `src/` 後須先重建 `dist` 該測試才反映改動(單元測試讀 `src/`)。
+
+## 十、w-converws 協定 2 於本套件之要點
+
+- 用戶端 `getToken` 於每次(重)連線之握手前與每則請求時呼叫,故 worker 端保存權杖字串、`setToken` 只改該變數即可,不需重建用戶端;權杖為空時送出之 `authorization` 為 `'Bearer '`。
+- `pm.reject` 之伺服端值原樣到呼叫端;取消為「呼叫端立即失敗＋伺服端丟棄回覆」,測試以伺服端 `onTrace` 之 `reply-dropped` 證明取消已到達(同一連線訊息有序,先等其後之呼叫完成即可)。
+- 進度 0 只在切片數逾 100 時出現(`chunkBytes: 16384` 與約 1.6 MB 以上之內容)。
+- 伺服端 `WConverwsServer` 有 `stop()` 與 `ready`,測試不需再以獨立 `worker_threads` 放伺服器或以 TCP 探測就緒;重啟沿用同一埠可驗重連。
+
+## 十一、改前行為之對照作法
+
+協定不相容時,舊產物連不上新伺服器,瀏覽器案多半只能得「不可比」。要取得逐項行為之修前紅,另以改前之 `src/` 跑現行單元測試(鏡像目錄放在暫存夾,相依由上層 `node_modules` 解析);`vm` 沙箱須補上真實 Worker 具有之全域(`setTimeout`、`setInterval` 等),否則舊碼因夾具缺全域而紅,不是行為差異。
+
+## 十二、Web Worker 建不起來與載入失敗是兩條路
+
+內容安全政策(`worker-src 'none'` 或未含 `blob:` 之 `script-src`)阻擋時,headless Chromium 之 `new Worker(blobURL)` **不同步拋錯**,物件照常回傳,只在 Worker 上非同步發一個沒有 `message` 之 `Event`(腳本 404 同);worker 碼之語法錯誤、頂層拋錯、執行中拋錯則是有 `message` 之 `ErrorEvent`;`unhandledrejection` 不發任何事件。故「建不出」只能在建構時拋。瀏覽器測試以 `Content-Security-Policy` 回應標頭即可重現,不需改 `dist`。
+
+## 十三、載入失敗不能用 error 事件有無 message 分辨(2026-12-16)
+
+前版只把沒有 `message` 之事件當載入失敗,語法錯誤與頂層拋錯(有 `message`)因此被當成執行中之錯誤,呼叫永不落定。改由 worker 碼最末一句送就緒訊息,「收到就緒訊息前之任何錯誤事件」即載入失敗(R10)。要點:
+
+- 就緒訊息放 `src/webworker.mjs` 檔尾,語法錯誤或頂層拋錯時自然不送出。
+- 呼叫端在處理器內 `terminate()` 後,Chromium 不再把該錯誤傳到頁面(`window.onerror`、Playwright 之 `pageerror`);測試要看錯誤內容,須在建立 Worker 時另掛 `addEventListener('error')`(先於套件之 `onerror`)。
+- 就緒訊息與 `error` 事件是不同工作來源,規格不保證次序;headless Chromium 400 次皆就緒訊息先到。
+- 測試不改 `dist` 即可模擬壞 worker:於頁面包住 `window.Blob`,在 worker 碼首尾加料。
+- 讀 `dist` 之測試須確認它等於現行 `src` 所建(R11):以建置腳本於暫存夾重產並比對內容。重產須複製 `package.json`(打包 banner 取版本自 cwd)。依修改時間判斷(如 `warnDistStale`)在 git 取出後不可靠,且只告警不擋。
+- 守門會讓變異測試失準:含守門之檔一旦列入 `mutcheck` 之 `--test-files`,每個 `src` 變異(含等價者)都因重產結果不同而「被殺」(2026-12-16 實遇:362 個中 6 個等價者只被守門殺掉)。變異測試只列直接測 `src/` 之單元檔。

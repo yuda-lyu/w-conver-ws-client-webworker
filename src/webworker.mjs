@@ -7,116 +7,135 @@
 //此處還需要添加promise, 因為可能用於ie11環境
 
 
-//wo, bInit
+//wo, token, errInit, ctrls
 let wo = null
-let bInit = false
+let token = ''
+let errInit = null //建立wo失敗時之訊息, 其後之呼叫皆以此失敗
+let ctrls = new Map() //_id -> AbortController, 供呼叫端中止
 
 
 //init
 function init(opt) {
 
     //check
-    if (bInit) {
+    if (wo !== null) {
         return
     }
 
+    //o, 權杖不可直接交給w-converws-client, 改由getToken取目前值(呼叫端以setToken更換)
+    let o = Object.assign({}, opt)
+    token = typeof o.token === 'string' ? o.token : ''
+    delete o.token
+    o.getToken = () => token
+
     //wo, 注意webworker.mjs是直接提供程式碼, 故此處WConverwsClient因無import會被eslint提示錯誤
-    wo = new WConverwsClient(opt) //ie11會因為websocket於webworker內, 被視為需受安全性控管, 得將伺服器加入信賴區域, 或是移除限制
-    wo.on('open', function() {
-        //console.log('wk: open')
-        sendSystemMessage('open')
+    try {
+        wo = new WConverwsClient(o) //ie11會因為websocket於webworker內, 被視為需受安全性控管, 得將伺服器加入信賴區域, 或是移除限制
+    }
+    catch (err) {
+        errInit = String(err.message)
+        sendSystemMessage('error', errInit)
+        return
+    }
+    wo.on('connOpen', function() {
+        sendSystemMessage('connOpen')
     })
-    wo.on('openOnce', function() {
-        //console.log('wk: openOnce')
-        sendSystemMessage('openOnce')
-
-        //bInit
-        bInit = true
-
+    wo.on('connClose', function(reason) {
+        sendSystemMessage('connClose', reason)
     })
-    wo.on('close', function() {
-        //console.log('wk: close')
-        sendSystemMessage('close')
+    wo.on('connReconnect', function() {
+        sendSystemMessage('connReconnect')
     })
-    wo.on('error', function(err) {
-        //console.log('wk: error', err)
-        sendSystemMessage('error', err)
+    wo.on('error', function(msg) {
+        sendSystemMessage('error', msg)
     })
-    wo.on('reconn', function() {
-        //console.log('wk: reconn')
-        sendSystemMessage('reconn')
-    })
-    wo.on('broadcast', function(data) {
-        //console.log('wk: broadcast', data)
-        sendSystemMessage('broadcast', data)
-    })
-    wo.on('deliver', function(data) {
-        //console.log('wk: deliver', data)
-        sendSystemMessage('deliver', data)
+    wo.on('serverPush', function(data, ctx) {
+        sendSystemMessage('serverPush', data, ctx)
     })
 
 }
 
 
-//toCloneable, 將不可structured clone之值改為可複製之摘要, 僅於postMessage拋DataCloneError時使用
-//Event(如WebSocket之error事件)取type, Error取message, 函數為'[Function]', 其餘不可複製之值取String; 陣列與純物件逐欄處理以保留可複製之欄位, 巢狀以10層為限
-//處理範圍限於實際會送出之形狀: w-converws-client之{ msg, err }(err為Error, Event, 字串, JSON資料或巢狀{ msg, err })與伺服器傳來之JSON資料
-function toCloneable(v, depth = 0) {
-    let t = typeof v
-    if (t === 'function') {
-        return '[Function]'
-    }
-    if (v === null || t !== 'object') {
-        return t === 'symbol' ? String(v) : v
-    }
-    if (v instanceof Event) {
-        return v.type
-    }
-    if (v instanceof Error) {
-        return v.message
-    }
-    if (depth < 10 && Array.isArray(v)) {
-        return v.map((x) => toCloneable(x, depth + 1))
-    }
-    if (depth < 10 && Object.prototype.toString.call(v) === '[object Object]') {
-        let o = Object.create(null) //null原型使'__proto__'鍵如一般鍵保留
-        Object.keys(v).forEach((k) => {
-            o[k] = toCloneable(v[k], depth + 1)
-        })
-        return o
-    }
-    return String(v)
-}
-
-
-//sendMessage, postMessage拋DataCloneError時改送摘要, 仍送不出(如通道已關閉)則放棄, 不外拋以免worker崩潰
+//sendMessage, 送不出(如回覆之資料不可structured clone, 或通道已關閉)時, 呼叫之回覆改送固定詞彙之失敗使呼叫端得以落定; 不外拋以免worker崩潰
 function sendMessage(data) {
     try {
         self.postMessage(data)
     }
     catch (err) {
-        try {
-            self.postMessage(toCloneable(data))
-        }
-        catch (err2) {
-            //放棄
+        if (data.kind === 'resolve' || data.kind === 'reject') {
+            try {
+                self.postMessage({ _id: data._id, kind: 'reject', value: 'invalid output: must be serializable' })
+            }
+            catch (err2) {
+                //放棄
+            }
         }
     }
 }
 
 
 //sendSystemMessage
-function sendSystemMessage(func, data = null) {
+function sendSystemMessage(func, ...args) {
 
     //msg
     let msg = {
         _id: 'system',
         func,
-        data
+        args,
     }
 
     //sendMessage
     sendMessage(msg)
+
+}
+
+
+//request, execute與push: 進度逐次轉達, 成功與失敗皆回覆
+function request(data) {
+    let _id = data._id
+
+    //check
+    if (wo === null) {
+        sendMessage({ _id, kind: 'reject', value: errInit })
+        return
+    }
+
+    //ctrl
+    let ctrl = null
+    if (data.signal === true) {
+        ctrl = new AbortController()
+        ctrls.set(_id, ctrl)
+    }
+    let ropt = {
+        signal: ctrl === null ? null : ctrl.signal,
+        mode: data.mode, //只push使用
+    }
+
+    //cbProgress
+    let cbProgress = function(prog) {
+        sendMessage({ _id, kind: 'progress', value: prog })
+    }
+
+    //finish
+    let finish = function(kind, value) {
+        if (ctrl !== null) {
+            ctrls.delete(_id)
+            if (ctrl.signal.aborted) {
+                return //呼叫端中止時已自行落定
+            }
+        }
+        sendMessage({ _id, kind, value })
+    }
+
+    //p
+    let p = data.type === 'execute'
+        ? wo.execute(data.func, data.input, cbProgress, ropt)
+        : wo.push(data.input, cbProgress, ropt)
+    p.then(function(output) {
+        finish('resolve', output)
+    }, function(error) {
+        finish('reject', error)
+    })
 
 }
 
@@ -131,101 +150,27 @@ self.onmessage = function (e) {
     let type = data.type
 
     if (type === 'init') {
-
-        //_id
-        let _id = data._id
-
-        //opt
-        let opt = data.input
-
-        //init
-        init(opt)
-
-        //detect
-        let t = setInterval(() => {
-            if (bInit) {
-
-                //msg
-                let msg = {
-                    _id,
-                    output: null,
-                }
-
-                //sendMessage
-                sendMessage(msg)
-
-                //clearInterval
-                clearInterval(t)
-
-            }
-        }, 10)
-
+        init(data.input)
     }
-    else if (type === 'execute') {
-
-        //_id
-        let _id = data._id
-
-        //func
-        let func = data.func
-
-        //input
-        let input = data.input
-
-        //execute
-        wo.execute(func, input, function (prog) {
-            //console.log('execute prog=', prog)
-
-            //msg
-            let msg = {
-                _id,
-                prog,
-            }
-
-            //sendMessage
-            sendMessage(msg)
-
-        })
-            .then(function(output) {
-                //console.log('execute: output=', output)
-
-                //msg
-                let msg = {
-                    _id,
-                    output,
-                }
-
-                //sendMessage
-                sendMessage(msg)
-
-            })
-
+    else if (type === 'execute' || type === 'push') {
+        request(data)
     }
-    else if (type === 'broadcast' || type === 'deliver') {
-
-        //_id
-        let _id = data._id
-
-        //input
-        let input = data.input
-
-        //broadcast or deliver
-        wo[type](input, function (prog) {
-
-            //msg
-            let msg = {
-                _id,
-                prog,
-            }
-
-            //sendMessage
-            sendMessage(msg)
-
-        })
-
+    else if (type === 'abort') {
+        let ctrl = ctrls.get(data._id)
+        if (ctrl !== undefined) {
+            ctrls.delete(data._id)
+            ctrl.abort() //由w-converws-client通知伺服器取消
+        }
+    }
+    else if (type === 'setToken') {
+        token = data.token
     }
     else {
         sendSystemMessage('error', `type error: ${type}`)
     }
 
 }
+
+
+//ready, 頂層求值完成即回就緒訊息, 呼叫端收到前之錯誤事件一律視為載入失敗(語法錯誤或頂層拋錯時本列不會執行), 故須為本檔最末
+sendMessage({ _id: 'ready' })

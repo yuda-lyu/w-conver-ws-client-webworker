@@ -20,7 +20,7 @@
 
             let opt = {
                 url: 'ws://localhost:8080',
-                token: '*',
+                token: 'my-token',
             }
 
             //new
@@ -28,47 +28,41 @@
             let wo = new WConverwsClientWebworker(opt)
 
             if (wo.on) {
-                wo.on('open', function() {
-                    console.log('client web: open')
+                wo.on('connOpen', function() {
+                    console.log('client web: connOpen')
                 })
-                wo.on('openOnce', function() {
-                    console.log('client web: openOnce')
+                wo.on('connClose', function(reason) {
+                    console.log('client web: connClose', reason)
+                })
+                wo.on('connReconnect', function() {
+                    console.log('client web: connReconnect')
+                })
+                wo.on('error', function(msg) {
+                    console.log('client web: error', msg)
+                })
+                wo.on('serverPush', function(data, ctx) {
+                    console.log('client web: serverPush', ctx.mode, data)
+                })
 
-                    //execute
-                    wo.execute('add', { p1: 1, p2: 2 },
-                        function (prog) {
-                            console.log('client web: execute prog=', prog)
-                        })
-                        .then(function(r) {
-                            console.log('client web: execute: add=', r)
-                        })
-
-                    //broadcast
-                    wo.broadcast('client web: broadcast: hi', function (prog) {
-                        console.log('client web: broadcast prog=', prog)
+                //execute, 連線完成前之呼叫會排隊至連線完成後送出
+                wo.execute('add', { p1: 1, p2: 2 }, function({ prog, m }) {
+                    console.log('client web: execute', m, prog)
+                })
+                    .then(function(r) {
+                        console.log('client web: execute: add=', r)
+                    })
+                    .catch(function(err) {
+                        console.log('client web: execute failed', err)
                     })
 
-                    //deliver
-                    wo.deliver('client web: deliver: hi', function (prog) {
-                        console.log('client web: deliver prog=', prog)
+                //push
+                wo.push('client web: push: hi', null, { mode: 'broadcast' })
+                    .then(function() {
+                        console.log('client web: push done')
                     })
-
-                })
-                wo.on('close', function() {
-                    console.log('client web: close')
-                })
-                wo.on('error', function(err) {
-                    console.log('client web: error=', err)
-                })
-                wo.on('reconn', function() {
-                    console.log('client web: reconn')
-                })
-                wo.on('broadcast', function(data) {
-                    console.log('client web: broadcast=', data)
-                })
-                // wo.on('deliver', function(data) { //伺服器目前無法針對client直接deliver
-                //     console.log('client web: deliver=', data)
-                // })
+                    .catch(function(err) {
+                        console.log('client web: push failed', err)
+                    })
             }
             else {
                 console.log('can not new WConverwsClientWebworker')   

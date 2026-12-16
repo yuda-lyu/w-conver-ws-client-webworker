@@ -4,9 +4,11 @@ import path from 'path'
 import vm from 'vm'
 import assert from 'assert'
 import { spawnSync } from 'child_process'
-import { Worker, MessageChannel, receiveMessageOnPort } from 'worker_threads'
+import { Worker } from 'worker_threads'
 import { EventEmitter } from 'events'
 import b642str from 'wsemi/src/b642str.mjs'
+import startServer from './tools/wsServer.mjs'
+import assertDistUpToDate from './tools/distCheck.mjs'
 
 
 //本檔驗證「合併後worker程式碼」(promise polyfill + WConverwsClient iife + src/webworker.mjs 壓縮碼, 由toolg/gMergeWorker.mjs產製)
@@ -15,56 +17,15 @@ import b642str from 'wsemi/src/b642str.mjs'
 //兩者皆須: 可解析(clearCode刪換行後仍合法)、以Web Worker語意載入後能對真實w-converws伺服器完成往返
 //
 //「Web Worker語意」於nodejs以worker_threads模擬: 補self、postMessage、onmessage轉接、WorkerGlobalScope(w-converws用以判斷處於Web Worker並改用self.WebSocket)
+//真瀏覽器之Web Worker見test/api-browser.test.mjs; src/webworker.mjs之各分支見test/unit-webworker.test.mjs
 
 
 let fdTmp = path.resolve('test/_tmp/mergeWorker') //測試臨時檔, 測完於after刪除
-let fpServer = path.resolve('node_modules/w-converws/dist/w-converws-server.umd.js')
 let fpBuildScript = path.resolve('toolg/gMergeWorker.mjs')
 let fnMerge = 'srcTemp/WConverwsClient_WebworkerMerge.mjs'
 let fnB64 = 'srcTemp/WConverwsClient_WebworkerMerge.b64'
 let fnDist = 'dist/w-converws-client-webworker.umd.js'
 let timeoutWait = 30000 //等待單一事件之防懸置上限
-
-
-//伺服器端(獨立執行緒, 結束時terminate以免殘留監聽), execute: add與echo
-//WConverwsServer於建構後才非同步開始監聽, 故以TCP探測(事件驅動重試)確認可連線後才回報ready
-let codeServer = `
-{
-    const net = require('net')
-    const { parentPort, workerData } = require('worker_threads')
-    const WConverwsServer = require(workerData.fpServer)
-    const wo = new WConverwsServer({ port: workerData.port })
-    function probe() {
-        const s = net.connect(workerData.port, '127.0.0.1')
-        s.once('connect', () => {
-            s.destroy()
-            parentPort.postMessage({ type: 'ready' })
-        })
-        s.once('error', () => {
-            s.destroy()
-            setTimeout(probe, 20)
-        })
-    }
-    probe()
-    wo.on('error', (err) => {
-        parentPort.postMessage({ type: 'error', err: String((err && err.msg) || err) })
-    })
-    wo.on('execute', (func, input, callback) => {
-        if (func === 'add') {
-            callback(input.p1 + input.p2)
-        }
-        else if (func === 'echo') {
-            callback(input)
-        }
-    })
-    wo.on('broadcast', (data) => {
-        parentPort.postMessage({ type: 'broadcast', data })
-    })
-    wo.on('deliver', (data) => {
-        parentPort.postMessage({ type: 'deliver', data })
-    })
-}
-`
 
 
 //Web Worker環境前置碼, 置於區塊內避免const外洩至其後之合併碼(合併碼以classic script執行)
@@ -87,7 +48,7 @@ let codePrelude = `
 `
 
 
-//取得空閒埠(由作業系統配發後立即釋放, 同套件測試依序執行不會相撞)
+//取得空閒埠(由作業系統配發後立即釋放), 只用於「連至無任何監聽之埠」
 function getFreePort() {
     return new Promise((resolve, reject) => {
         let srv = net.createServer()
@@ -190,11 +151,11 @@ function suite(title, getPaths) {
         let fpMerge = null
         let fpB64 = null
         let code = null
-        let wkServer = null
-        let wkClient = null
-        let inboxServer = null
-        let inboxClient = null
-        let port = null
+        let server = null
+        let wk = null
+        let inbox = null
+        let held = [] //func為hold者之pm, 由案例決定何時回覆
+        let auths = [] //verifyConn收到之[apiType, authorization]
 
         before(async function() {
 
@@ -205,25 +166,47 @@ function suite(title, getPaths) {
             code = fs.readFileSync(fpMerge, 'utf8')
 
             //伺服器
-            port = await getFreePort()
-            wkServer = new Worker(codeServer, { eval: true, workerData: { fpServer, port } })
-            inboxServer = createInbox(wkServer, 'server')
-            await inboxServer.wait((m) => m.type === 'ready', 'server ready')
+            server = await startServer({
+                verifyConn: ({ apiType, authorization }) => {
+                    auths.push([apiType, authorization])
+                    return true
+                },
+                onExecute: (func, input, pm) => {
+                    if (func === 'add') {
+                        pm.resolve(input.p1 + input.p2)
+                    }
+                    else if (func === 'echo') {
+                        pm.resolve(input)
+                    }
+                    else if (func === 'hold') {
+                        held.push(pm)
+                    }
+                    else {
+                        pm.reject('unknown func')
+                    }
+                },
+            })
 
             //客戶端(被測之合併碼以Web Worker語意載入)
-            wkClient = new Worker(codePrelude + '\n' + code, { eval: true })
-            inboxClient = createInbox(wkClient, 'client')
+            wk = new Worker(codePrelude + '\n' + code, { eval: true })
+            inbox = createInbox(wk, 'client')
 
         })
 
         after(async function() {
-            if (wkClient) {
-                await wkClient.terminate()
+            if (wk) {
+                await wk.terminate()
             }
-            if (wkServer) {
-                await wkServer.terminate()
+            if (server) {
+                await server.stop()
             }
         })
+
+        //waitReply, 等_id之落定訊息
+        let waitReply = (_id) => inbox.wait((m) => m._id === _id && (m.kind === 'resolve' || m.kind === 'reject'), `reply ${_id}`)
+
+        //waitSystem
+        let waitSystem = (func, label = func) => inbox.wait((m) => m._id === 'system' && m.func === func, `system ${label}`)
 
         it('合併碼為單行(clearCode刪除換行)且可作為classic script解析', function() {
 
@@ -238,7 +221,7 @@ function suite(title, getPaths) {
 
         it('合併碼含promise polyfill、WConverwsClient與worker入口', function() {
 
-            //對應: src/webworker.mjs:6-8註解(需引用w-converws-client的iife及promise)與:125(self.onmessage)
+            //對應: src/webworker.mjs註解(需引用w-converws-client的iife及promise)與self.onmessage
             assert.strict.equal(code.includes('WConverwsClient'), true)
             assert.strict.equal(code.includes('self.onmessage'), true)
             assert.strict.equal(code.includes('Promise'), true)
@@ -247,121 +230,140 @@ function suite(title, getPaths) {
 
         it('.b64解碼後等於合併碼(webcaller.mjs以b642str還原後交給Worker)', function() {
 
-            //對應: src/webcaller.mjs:10-14 codeB64經b642str還原為worker程式碼
+            //對應: src/webcaller.mjs之codeB64經b642str還原為worker程式碼
             let b64 = fs.readFileSync(fpB64, 'utf8')
             assert.strict.equal(b642str(b64), code)
 
         })
 
-        it('init: 回傳system open與openOnce(data為null), 並回覆{_id, output:null}', async function() {
+        it('載入完成即回就緒訊息, 為第一則', async function() {
 
-            //對應: src/webworker.mjs:133-162(init後detect bInit, 回{_id, output:null}), :27,:31(system open/openOnce), :109-121(sendSystemMessage之data預設null)
-            let opt = { url: `ws://127.0.0.1:${port}`, token: '*' }
-            wkClient.postMessage({ _id: 'i1', type: 'init', input: opt })
-
-            let mOpen = await inboxClient.wait((m) => m._id === 'system' && m.func === 'open', 'system open')
-            assert.strict.deepEqual(mOpen, { _id: 'system', func: 'open', data: null })
-
-            let mOpenOnce = await inboxClient.wait((m) => m._id === 'system' && m.func === 'openOnce', 'system openOnce')
-            assert.strict.deepEqual(mOpenOnce, { _id: 'system', func: 'openOnce', data: null })
-
-            let mInit = await inboxClient.wait((m) => m._id === 'i1', 'init reply')
-            assert.strict.deepEqual(mInit, { _id: 'i1', output: null })
+            //對應: rulebook R6、R10; 呼叫端以此區分載入階段與執行中
+            await inbox.wait(() => true, 'first message')
+            assert.strict.deepEqual(inbox.box[0], { _id: 'ready' })
 
         })
 
-        it('execute add: 回傳進度{_id, prog}與結果{_id, output:3}', async function() {
+        it('init: 以getToken帶token連線, 握手完成回system connOpen', async function() {
 
-            //對應: src/webworker.mjs:164-202(wo.execute, 進度回調回{_id,prog}, 結果回{_id,output}); 伺服器add為p1+p2
-            wkClient.postMessage({ _id: 'e1', type: 'execute', func: 'add', input: { p1: 1, p2: 2 } })
+            //對應: README〈事件〉connOpen; README〈token與setToken〉
+            wk.postMessage({ _id: 'i1', type: 'init', input: { url: server.url, token: 'T1' } })
+            let m = await waitSystem('connOpen')
+            assert.strict.deepEqual(m, { _id: 'system', func: 'connOpen', args: [] })
+            assert.strict.deepEqual(auths[0], ['connect', 'Bearer T1'])
 
-            let mOut = await inboxClient.wait((m) => m._id === 'e1' && Object.prototype.hasOwnProperty.call(m, 'output'), 'execute add output')
-            assert.strict.deepEqual(mOut, { _id: 'e1', output: 3 })
+        })
 
-            //進度訊息(若有)須為0~100之數字且不含output
-            let progs = inboxClient.box.filter((m) => m._id === 'e1' && !Object.prototype.hasOwnProperty.call(m, 'output'))
+        it('execute add: 回傳進度{_id, kind:progress, value:{prog,p,m}}與結果resolve 3', async function() {
+
+            //對應: README〈execute〉
+            wk.postMessage({ _id: 'e1', type: 'execute', func: 'add', input: { p1: 1, p2: 2 }, signal: false })
+            let out = await waitReply('e1')
+            assert.strict.deepEqual(out, { _id: 'e1', kind: 'resolve', value: 3 })
+
+            let progs = inbox.box.filter((m) => m._id === 'e1' && m.kind === 'progress')
+            assert.strict.equal(progs.length >= 2, true) //至少上傳與下載各一次
             for (let m of progs) {
-                assert.strict.equal(typeof m.prog, 'number')
-                assert.strict.equal(m.prog >= 0 && m.prog <= 100, true)
+                assert.strict.equal(Number.isInteger(m.value.prog) && m.value.prog >= 0 && m.value.prog <= 100, true)
+                assert.strict.equal(m.value.m === 'upload' || m.value.m === 'download', true)
             }
 
         })
 
         it('execute echo: 含中文、陣列、巢狀物件之輸入經往返後等值', async function() {
 
-            //對應: src/webworker.mjs:164-202(execute輸入原樣送伺服器, 伺服器回傳原值)
+            //對應: README〈execute〉input原樣送伺服器, 伺服器回傳原值
             let input = { text: '中文abc\n"q"', arr: [1, 2, 3], nest: { a: null, b: true, c: 1.5 } }
-            wkClient.postMessage({ _id: 'e2', type: 'execute', func: 'echo', input })
-
-            let mOut = await inboxClient.wait((m) => m._id === 'e2' && Object.prototype.hasOwnProperty.call(m, 'output'), 'execute echo output')
-            assert.strict.deepEqual(mOut, { _id: 'e2', output: input })
-
-        })
-
-        it('broadcast: 伺服器收到廣播資料, 客戶端回進度至100', async function() {
-
-            //對應: src/webworker.mjs:204-226(type為broadcast時wo[type](input, cb), 回{_id,prog}; 完成為prog 100, 見src/webcaller.mjs:259)
-            wkClient.postMessage({ _id: 'b1', type: 'broadcast', input: 'hi-broadcast' })
-
-            let mProg = await inboxClient.wait((m) => m._id === 'b1' && m.prog === 100, 'broadcast prog 100')
-            assert.strict.deepEqual(mProg, { _id: 'b1', prog: 100 })
-
-            let mSrv = await inboxServer.wait((m) => m.type === 'broadcast', 'server broadcast')
-            assert.strict.deepEqual(mSrv, { type: 'broadcast', data: 'hi-broadcast' })
+            wk.postMessage({ _id: 'e2', type: 'execute', func: 'echo', input, signal: false })
+            let out = await waitReply('e2')
+            assert.strict.deepEqual(out, { _id: 'e2', kind: 'resolve', value: input })
 
         })
 
-        it('deliver: 伺服器收到交付資料, 客戶端回進度至100', async function() {
+        it('execute伺服器pm.reject: 回reject與其值', async function() {
 
-            //對應: src/webworker.mjs:204-226(type為deliver時wo[type](input, cb))
-            wkClient.postMessage({ _id: 'd1', type: 'deliver', input: 'hi-deliver' })
+            //對應: README〈execute〉「失敗以固定詞彙或伺服器pm.reject之值reject」
+            wk.postMessage({ _id: 'e3', type: 'execute', func: 'nope', input: null, signal: false })
+            let out = await waitReply('e3')
+            assert.strict.deepEqual(out, { _id: 'e3', kind: 'reject', value: 'unknown func' })
 
-            let mProg = await inboxClient.wait((m) => m._id === 'd1' && m.prog === 100, 'deliver prog 100')
-            assert.strict.deepEqual(mProg, { _id: 'd1', prog: 100 })
+        })
 
-            let mSrv = await inboxServer.wait((m) => m.type === 'deliver', 'server deliver')
-            assert.strict.deepEqual(mSrv, { type: 'deliver', data: 'hi-deliver' })
+        it('push: 伺服器收到資料與mode, 回resolve', async function() {
+
+            //對應: README〈push〉
+            wk.postMessage({ _id: 'p1', type: 'push', input: 'hi-push', mode: 'broadcast', signal: false })
+            let out = await waitReply('p1')
+            assert.strict.deepEqual(out, { _id: 'p1', kind: 'resolve', value: undefined })
+            let hit = await server.waitLog((r) => r[0] === 'clientPush' && r[1] === 'hi-push', 'clientPush')
+            assert.strict.equal(hit[2].mode, 'broadcast')
+
+        })
+
+        it('伺服器推送: 回system serverPush, args為[data, {mode}]', async function() {
+
+            //對應: README〈事件〉serverPush
+            await server.wss.pushAll({ x: 1 })
+            let m = await waitSystem('serverPush')
+            assert.strict.deepEqual(m, { _id: 'system', func: 'serverPush', args: [{ x: 1 }, { mode: 'broadcast' }] })
+
+        })
+
+        it('setToken後之呼叫以新token驗證', async function() {
+
+            //對應: README〈token與setToken〉「其後之呼叫與重連使用新權杖」
+            auths.length = 0
+            wk.postMessage({ type: 'setToken', token: 'T2' })
+            wk.postMessage({ _id: 'e4', type: 'execute', func: 'add', input: { p1: 2, p2: 2 }, signal: false })
+            await waitReply('e4')
+            assert.strict.deepEqual(auths, [['execute', 'Bearer T2']])
+
+        })
+
+        it('abort訊息: 伺服器收到取消(其後之回覆被丟棄), 呼叫端不再收到該_id之回覆', async function() {
+
+            //對應: README〈取消〉
+            wk.postMessage({ _id: 'h1', type: 'execute', func: 'hold', input: null, signal: true })
+            await server.waitLog((r) => r[0] === 'execute' && r[1] === 'hold', 'execute hold')
+            wk.postMessage({ _id: 'h1', type: 'abort' })
+            //同一連線之訊息有序: 其後之呼叫完成時取消已到達伺服器
+            wk.postMessage({ _id: 'e5', type: 'execute', func: 'echo', input: 'after', signal: false })
+            await waitReply('e5')
+            held.pop().resolve('late')
+            await server.waitLog((r) => r[0] === 'trace' && r[1].type === 'reply-dropped', 'reply-dropped')
+            assert.strict.equal(inbox.box.some((m) => m._id === 'h1' && m.kind !== 'progress'), false)
 
         })
 
         it('未知type: 回system error「type error: <type>」', async function() {
 
-            //對應: src/webworker.mjs:227-229(else分支sendSystemMessage('error', `type error: ${type}`))
-            wkClient.postMessage({ _id: 'x1', type: 'zzz' })
-
-            let mErr = await inboxClient.wait((m) => m._id === 'system' && m.func === 'error', 'system error')
-            assert.strict.deepEqual(mErr, { _id: 'system', func: 'error', data: 'type error: zzz' })
+            //對應: src/webworker.mjs之else分支
+            wk.postMessage({ _id: 'x1', type: 'zzz' })
+            let m = await inbox.wait((m) => m._id === 'system' && m.func === 'error' && m.args[0] === 'type error: zzz', 'system error')
+            assert.strict.deepEqual(m, { _id: 'system', func: 'error', args: ['type error: zzz'] })
 
         })
 
-        it('init連不上伺服器: 呼叫端收到system error(err為字串摘要), worker未崩潰且仍可回應', async function() {
+        it('init連不上伺服器(reconnection為false): 呼叫端收到system error disconnected, 其後之呼叫reject, worker未崩潰', async function() {
 
-            //對應: src/webworker.mjs:41-44 wo.on('error')經sendMessage送回之資料須可structured clone(拋DataCloneError時改送摘要; WebSocket錯誤事件Event不可複製, 原樣送出會DataCloneError使worker崩潰, 呼叫端收不到error)
-            //此案獨立建立客戶端worker, 連至無任何監聽之埠(取得後即釋放)
+            //對應: w-converws用戶端之「不會再重連者為終止」
             let portNone = await getFreePort()
-            let wk = new Worker(codePrelude + '\n' + code, { eval: true })
-            let inbox = createInbox(wk, 'client(connect refused)')
+            let wk2 = new Worker(codePrelude + '\n' + code, { eval: true })
+            let inbox2 = createInbox(wk2, 'client(connect refused)')
             try {
 
-                wk.postMessage({ _id: 'ie1', type: 'init', input: { url: `ws://127.0.0.1:${portNone}`, token: '*' } })
+                wk2.postMessage({ _id: 'ie1', type: 'init', input: { url: `ws://127.0.0.1:${portNone}`, reconnection: false } })
+                let m = await inbox2.wait((m) => m._id === 'system' && m.func === 'error', 'system error(connect refused)')
+                assert.strict.deepEqual(m, { _id: 'system', func: 'error', args: ['disconnected'] })
 
-                //呼叫端收到error事件, 資料形狀{msg, err}, Event改為其type字串
-                let mErr = await inbox.wait((m) => m._id === 'system' && m.func === 'error', 'system error(connect refused)')
-                assert.strict.deepEqual(Object.keys(mErr), ['_id', 'func', 'data'])
-                assert.strict.deepEqual(Object.keys(mErr.data).sort(), ['err', 'msg'])
-                assert.strict.equal(mErr.data.msg, 'websocket error')
-                assert.strict.equal(mErr.data.err, 'error')
-
-                //worker未崩潰, 且仍處理後續訊息
-                assert.strict.equal(inbox.getCrashed(), null)
-                wk.postMessage({ _id: 'ie2', type: 'zzz' })
-                let mErr2 = await inbox.wait((m) => m._id === 'system' && m.func === 'error' && m.data === 'type error: zzz', 'system error(type error after connect refused)')
-                assert.strict.deepEqual(mErr2, { _id: 'system', func: 'error', data: 'type error: zzz' })
-                assert.strict.equal(inbox.getCrashed(), null)
+                wk2.postMessage({ _id: 'e1', type: 'execute', func: 'add', input: {}, signal: false })
+                let out = await inbox2.wait((m) => m._id === 'e1', 'reply')
+                assert.strict.deepEqual(out, { _id: 'e1', kind: 'reject', value: 'disconnected' })
+                assert.strict.equal(inbox2.getCrashed(), null)
 
             }
             finally {
-                await wk.terminate()
+                await wk2.terminate()
             }
 
         })
@@ -371,257 +373,13 @@ function suite(title, getPaths) {
 }
 
 
-//取得真實的WebSocket錯誤事件(連至無任何監聽之埠, 以nodejs全域WebSocket), 其為平台物件, 不可structured clone
-async function getWsErrorEvent() {
-    let port = await getFreePort()
-    return new Promise((resolve, reject) => {
-        let ws = new WebSocket(`ws://127.0.0.1:${port}`)
-        let t = setTimeout(() => {
-            reject(new Error('timeout waiting WebSocket error event'))
-        }, timeoutWait)
-        ws.onerror = (ev) => {
-            clearTimeout(t)
-            resolve(ev)
-        }
-    })
-}
-
-
-//載入src/webworker.mjs(直接提供之classic script, 未壓縮)於vm沙箱, 以假的WConverwsClient驅動事件, 並以MessageChannel模擬postMessage(不可複製者同瀏覽器與worker_threads拋DataCloneError)
-//不用全域structuredClone模擬: nodejs之structuredClone會把Event複製成空物件而不拋錯, 與真實postMessage(拋DataCloneError)不同
-function loadWorkerSrc() {
-
-    //posted: 成功送出(已structured clone)之訊息
-    let posted = []
-
-    //channel
-    let { port1, port2 } = new MessageChannel()
-
-    //ee: 假的WConverwsClient實例, 測試以ee.emit驅動wo.on(...)之監聽
-    let ee = new EventEmitter()
-    ee.output = null //execute之結果
-    ee.execute = function(func, input, cbProg) {
-        cbProg(50)
-        ee.pm = Promise.resolve(ee.output)
-        return ee.pm
-    }
-    ee.broadcast = function(input, cbProg) {
-        cbProg(100)
-    }
-    ee.deliver = function(input, cbProg) {
-        cbProg(100)
-    }
-
-    let sandbox = {
-        setInterval: () => 0, //init之偵測計時器不實際排程, 避免殘留計時器
-        clearInterval: () => {},
-        structuredClone,
-        Event,
-        WConverwsClient: function() {
-            return ee
-        },
-    }
-    sandbox.self = sandbox
-    sandbox.postMessage = (m) => {
-        port1.postMessage(m) //不可複製者於此拋DataCloneError
-        posted.push(receiveMessageOnPort(port2).message)
-    }
-    vm.createContext(sandbox)
-    vm.runInContext(fs.readFileSync(path.resolve('src/webworker.mjs'), 'utf8'), sandbox, { filename: 'src/webworker.mjs' })
-
-    //init, 使wo.on(...)之監聽就緒
-    sandbox.onmessage({ data: { type: 'init', _id: 'i1', input: {} } })
-
-    return { sandbox, ee, posted }
-}
-
-
-describe('unit-mergeWorker: src/webworker.mjs送回呼叫端之資料須可structured clone', function() {
-
-    //對應: src/webworker.mjs之sendMessage: 正常路徑原樣postMessage; 拋DataCloneError時改送toCloneable之摘要; 仍送不出時不外拋(不使worker崩潰)
-
-    //evWs: 真實的WebSocket錯誤事件(平台物件), 作為「不可複製」之觸發值
-    let evWs = null
-
-    before(async function() {
-        evWs = await getWsErrorEvent()
-    })
-
-    it('前提: 真實WebSocket錯誤事件確實不可structured clone(同瀏覽器之平台物件)', function() {
-        assert.throws(() => {
-            new MessageChannel().port1.postMessage({ err: evWs })
-        }, { name: 'DataCloneError' })
-    })
-
-    it('error事件: WebSocket錯誤事件(Event)改為其type字串, msg保留, 不拋錯', function() {
-        let { ee, posted } = loadWorkerSrc()
-        assert.doesNotThrow(() => {
-            ee.emit('error', { msg: 'websocket error', err: evWs })
-        })
-        assert.strict.deepEqual(posted, [{ _id: 'system', func: 'error', data: { msg: 'websocket error', err: 'error' } }])
-    })
-
-    it('error事件: 不可複製之值(Event、Error、函數、Symbol)改為字串摘要, 可複製之欄位(字串、數字、null、陣列、巢狀物件)保留', function() {
-        let { sandbox, ee, posted } = loadWorkerSrc()
-        let errSandbox = vm.runInContext('new RangeError("r")', sandbox) //與被測碼同realm, instanceof Error才成立
-        ee.emit('error', {
-            msg: 'websocket error',
-            err: {
-                ok: 1,
-                s: '中文',
-                n: null,
-                list: [1, 'a', { b: null }, new Event('x')],
-                nest: { msg: 'can not find _mode in data', err: { k: [true, false] } },
-                fn: function foo() {},
-                sym: Symbol('s'),
-                ev: evWs,
-                e: errSandbox,
-            },
-        })
-        assert.strict.deepEqual(posted, [{
-            _id: 'system',
-            func: 'error',
-            data: {
-                msg: 'websocket error',
-                err: {
-                    ok: 1,
-                    s: '中文',
-                    n: null,
-                    list: [1, 'a', { b: null }, 'x'],
-                    nest: { msg: 'can not find _mode in data', err: { k: [true, false] } },
-                    fn: '[Function]',
-                    sym: 'Symbol(s)',
-                    ev: 'error',
-                    e: 'r',
-                },
-            },
-        }])
-    })
-
-    it('error事件: 循環參照以10層為限截斷為字串, 淺層欄位保留, 不使worker崩潰', function() {
-        let { ee, posted } = loadWorkerSrc()
-        let a = { n: 1, f: function() {} }
-        a.self = a
-        assert.doesNotThrow(() => {
-            ee.emit('error', { msg: 'm', err: a })
-        })
-        assert.strict.equal(posted.length, 1)
-        let r = posted[0].data.err
-        assert.strict.equal(r.n, 1)
-        assert.strict.equal(r.f, '[Function]')
-        let depth = 0
-        while (r && typeof r === 'object') {
-            r = r.self
-            depth++
-        }
-        assert.strict.equal(r, '[object Object]')
-        assert.strict.equal(depth >= 5 && depth <= 12, true)
-    })
-
-    it('error事件: 資料含"__proto__"自有鍵(JSON.parse可產生)時, 該鍵與值保留為一般欄位而非被當成設定原型', function() {
-        let { ee, posted } = loadWorkerSrc()
-        let err = JSON.parse('{"__proto__":{"x":1},"y":2}')
-        err.ev = evWs
-        ee.emit('error', { msg: 'm', err })
-        let r = posted[0].data.err
-        assert.strict.deepEqual(Object.keys(r), ['__proto__', 'y', 'ev'])
-        assert.strict.deepEqual(Object.getOwnPropertyDescriptor(r, '__proto__').value, { x: 1 })
-        assert.strict.equal(r.y, 2)
-        assert.strict.equal(r.ev, 'error')
-    })
-
-    it('正常路徑不轉換: 可複製之資料(含Date、Map、Error)原樣送出', function() {
-        let { ee, posted } = loadWorkerSrc()
-        let data = { d: new Date(0), m: new Map([[1, 'v']]), a: [1, { b: null }], s: '中文' }
-        ee.emit('broadcast', data)
-        ee.emit('deliver', data)
-        ee.emit('error', { msg: 'can not create websocket', err: new Error('boom') })
-        assert.strict.equal(posted.length, 3)
-        assert.strict.deepEqual(posted[0], { _id: 'system', func: 'broadcast', data })
-        assert.strict.deepEqual(posted[1], { _id: 'system', func: 'deliver', data })
-
-        //Error可複製, 故不轉為字串(不在每則訊息上做轉換)
-        assert.strict.equal(posted[2].data.msg, 'can not create websocket')
-        assert.strict.equal(posted[2].data.err instanceof Error, true)
-        assert.strict.equal(posted[2].data.err.message, 'boom')
-    })
-
-    it('broadcast/deliver事件: 資料含不可複製之值時, 保留可複製欄位並以字串摘要取代, 不拋錯', function() {
-        let { ee, posted } = loadWorkerSrc()
-        let data = { a: 1, f: function g() {}, ev: new Event('open') }
-        assert.doesNotThrow(() => {
-            ee.emit('broadcast', data)
-            ee.emit('deliver', data)
-        })
-        let expected = { a: 1, f: '[Function]', ev: 'open' }
-        assert.strict.deepEqual(posted, [
-            { _id: 'system', func: 'broadcast', data: expected },
-            { _id: 'system', func: 'deliver', data: expected },
-        ])
-    })
-
-    it('execute: 進度照送; 結果含不可複製之值時保留可複製欄位並以字串摘要取代', async function() {
-        let { sandbox, ee, posted } = loadWorkerSrc()
-        ee.output = { r: 3, f: function h() {} }
-        sandbox.onmessage({ data: { type: 'execute', _id: 'e1', func: 'add', input: { p1: 1, p2: 2 } } })
-        await ee.pm
-        assert.strict.deepEqual(posted, [
-            { _id: 'e1', prog: 50 },
-            { _id: 'e1', output: { r: 3, f: '[Function]' } },
-        ])
-    })
-
-    it('broadcast/deliver請求之進度與未知type之error字串訊息: 與既有行為相同(R6)', function() {
-        let { sandbox, posted } = loadWorkerSrc()
-        sandbox.onmessage({ data: { type: 'broadcast', _id: 'b1', input: 'hi' } })
-        sandbox.onmessage({ data: { type: 'deliver', _id: 'd1', input: 'hi' } })
-        sandbox.onmessage({ data: { type: 'zzz', _id: 'x1' } })
-        assert.strict.deepEqual(posted, [
-            { _id: 'b1', prog: 100 },
-            { _id: 'd1', prog: 100 },
-            { _id: 'system', func: 'error', data: 'type error: zzz' },
-        ])
-    })
-
-    it('送不出時不外拋(不使worker崩潰): postMessage本身失敗(如通道已關閉), 或資料無法轉為摘要(屬性讀取拋錯)', function() {
-
-        //postMessage本身失敗
-        let { sandbox, ee, posted } = loadWorkerSrc()
-        let post = sandbox.postMessage
-        sandbox.postMessage = () => {
-            throw new Error('port closed')
-        }
-        assert.doesNotThrow(() => {
-            ee.emit('error', { msg: 'm', err: evWs })
-            ee.emit('broadcast', 'x')
-            ee.emit('open')
-        })
-        assert.strict.equal(posted.length, 0)
-
-        //屬性讀取拋錯, 轉摘要時亦失敗
-        sandbox.postMessage = post
-        let bad = { f: function() {} }
-        Object.defineProperty(bad, 'x', {
-            enumerable: true,
-            get() {
-                throw new Error('no read')
-            },
-        })
-        assert.doesNotThrow(() => {
-            ee.emit('error', { msg: 'm', err: bad })
-        })
-        assert.strict.equal(posted.length, 0)
-
-        //之後的訊息仍可送出
-        ee.emit('broadcast', 'y')
-        assert.strict.deepEqual(posted, [{ _id: 'system', func: 'broadcast', data: 'y' }])
-
-    })
-
-})
-
-
 describe('unit-mergeWorker', function() {
+
+    //本檔讀dist與srcTemp之建置產物, 與現行src不符者不得據以驗證
+    before(function() {
+        this.timeout(180000)
+        assertDistUpToDate('mergeWorker')
+    })
 
     after(function() {
         fs.rmSync(fdTmp, { recursive: true, force: true })
@@ -635,7 +393,7 @@ describe('unit-mergeWorker', function() {
 
     it('建置腳本toolg/gMergeWorker.mjs不依賴babel', function() {
 
-        //對應: 本輪需求1(不再import @babel/core, 不依賴由w-package-tools提升而來之套件, babel-preset-minify移除)
+        //對應: sgud/rule/rulebook.md R1
         let code = fs.readFileSync(fpBuildScript, 'utf8')
         assert.strict.equal(/@babel|babel-preset|babel-plugin|core-js/.test(code), false)
 
@@ -664,9 +422,9 @@ describe('unit-mergeWorker', function() {
 
     describe('dist內嵌', function() {
 
-        it('dist/umd載入後new出之物件所建立之Worker，其程式碼等於srcTemp合併碼', function() {
+        it('dist/umd載入後new出之物件所建立之Worker，其程式碼等於srcTemp合併碼, 介面為新版', function() {
 
-            //對應: src/webcaller.mjs:10-14,:17-57(以b642str還原codeB64, 經Blob與URL.createObjectURL建立Worker), toolg/gMergeCaller.mjs(把b64置換進webcaller.mjs), toolg/gDistRollupWorker.mjs(打包為dist)
+            //對應: src/webcaller.mjs(以b642str還原codeB64, 經Blob與URL.createObjectURL建立Worker), toolg/gMergeCaller.mjs(把b64置換進webcaller.mjs), toolg/gDistRollupWorker.mjs(打包為dist)
             //以vm沙箱模擬瀏覽器(Blob、Worker、URL.createObjectURL以假物件擷取傳入之程式碼), 不啟動真實Worker
             let dist = fs.readFileSync(path.resolve(fnDist), 'utf8')
             let merge = fs.readFileSync(path.resolve(fnMerge), 'utf8')
@@ -709,22 +467,24 @@ describe('unit-mergeWorker', function() {
             let WConverwsClientWebworker = sandbox['w-converws-client-webworker']
             assert.strict.equal(typeof WConverwsClientWebworker, 'function')
 
-            let opt = { url: 'ws://127.0.0.1:1', token: '*' }
+            let opt = { url: 'ws://127.0.0.1:1', token: 'T' }
             let wo = new WConverwsClientWebworker(opt)
-            assert.strict.equal(typeof wo.execute, 'function')
-            assert.strict.equal(typeof wo.broadcast, 'function')
-            assert.strict.equal(typeof wo.deliver, 'function')
-            assert.strict.equal(typeof wo.terminate, 'function')
+            for (let k of ['execute', 'push', 'setToken', 'terminate']) {
+                assert.strict.equal(typeof wo[k], 'function', k)
+            }
+            for (let k of ['broadcast', 'deliver']) {
+                assert.strict.equal(wo[k], undefined, k)
+            }
 
             //建立Worker所用程式碼等於合併碼
             assert.strict.equal(blobs.length, 1)
             assert.strict.equal(workers.length, 1)
             assert.strict.equal(blobs[0].text, merge)
 
-            //建構時即對worker送出init(src/webcaller.mjs:157-173), 與webworker.mjs:133-139所讀之欄位一致
+            //建構時即對worker送出init, 與webworker.mjs所讀之欄位一致
             assert.strict.equal(workers[0].posted.length, 1)
             assert.strict.equal(workers[0].posted[0].type, 'init')
-            assert.strict.deepEqual(workers[0].posted[0].input, opt)
+            assert.strict.equal(JSON.stringify(workers[0].posted[0].input), JSON.stringify(opt))
             assert.strict.equal(typeof workers[0].posted[0]._id, 'string')
 
         })

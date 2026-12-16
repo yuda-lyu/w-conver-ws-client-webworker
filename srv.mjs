@@ -1,50 +1,58 @@
-import WConverwsServer from 'w-converws/dist/w-converws-server.umd.js'
+import WConverwsServer from 'w-converws/src/WConverwsServer.mjs'
 
 let opt = {
-    port: 8080,
+    port: 8080, //預設只綁定127.0.0.1; 需對外服務者明給host: '0.0.0.0'
+    verifyConn: ({ apiType, authorization }) => {
+        console.log(`Server: verifyConn`, apiType, authorization)
+        return authorization === 'Bearer my-token' //範例用; 實際系統須查驗權杖、使用者啟用與授權
+    },
 }
 
 //new
 let wo = new WConverwsServer(opt)
 
-wo.on('open', function() {
-    //console.log(`Server[port:${opt.port}]: open`)
+wo.on('error', function(err) {
+    console.log(`Server[port:${opt.port}]: error`, err)
+})
+wo.on('connChange', function(ids) {
+    console.log(`Server[port:${opt.port}]: now clients: ${ids.length}`)
+})
+wo.on('execute', function(func, input, pm) {
+    console.log(`Server[port:${opt.port}]: execute`, func, input)
+
+    if (func === 'add') {
+        pm.resolve(input.p1 + input.p2)
+    }
+    else {
+        pm.reject(`unknown func[${func}]`)
+    }
+
+})
+wo.on('clientPush', function(data, ctx) {
+    console.log(`Server[port:${opt.port}]: clientPush`, ctx.mode, data)
+})
+
+let ok = await wo.ready
+if (ok) {
     console.log(`Server running at: ws://localhost:${opt.port}`)
 
-    //broadcast
+    //pushAll
     let n = 0
     setInterval(() => {
         n += 1
         let o = {
-            text: `server broadcast hi(${n})`,
+            text: `server push hi(${n})`,
             data: new Uint8Array([66, 97, 115]), //support Uint8Array data
         }
-        wo.broadcast(o, function (prog) {
-            console.log('broadcast prog', prog)
-        })
+        wo.pushAll(o)
+            .then(function(r) {
+                console.log('pushAll', r)
+            })
+            .catch(function(err) {
+                console.log('pushAll failed', err)
+            })
     }, 1000)
 
-})
-wo.on('error', function(err) {
-    console.log(`Server[port:${opt.port}]: error`, err)
-})
-wo.on('clientChange', function(clients) {
-    console.log(`Server[port:${opt.port}]: now clients: ${clients.length}`)
-})
-wo.on('execute', function(func, input, callback) {
-    console.log(`Server[port:${opt.port}]: execute`, func, input)
-
-    if (func === 'add') {
-        let r = input.p1 + input.p2
-        callback(r)
-    }
-
-})
-wo.on('broadcast', function(data) {
-    console.log(`Server[port:${opt.port}]: broadcast`, data)
-})
-wo.on('deliver', function(data) {
-    console.log(`Server[port:${opt.port}]: deliver`, data)
-})
+}
 
 //node srv.mjs
