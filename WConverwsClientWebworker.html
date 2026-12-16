@@ -64,7 +64,7 @@
 
     
 
-    <h4 class="name" id="WConverwsClientWebworker"><span class="type-signature"></span>new WConverwsClientWebworker<span class="signature">(opt)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+    <h4 class="name" id="WConverwsClientWebworker"><span class="type-signature"></span>new WConverwsClientWebworker<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
 
@@ -75,21 +75,23 @@
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>於瀏覽器(Browser)通過Web Worker建立WebSocket使用者端物件</p>
-<p>監聽error事件所得資料之形狀，及其與非Web Worker版w-converws-client之差異:</p>
+<p>本套件於Web Worker內執行w-converws之用戶端(WConverwsClient), 事件與方法之語意同該用戶端, 資料經postMessage(structured clone)往返主執行緒與Worker。</p>
+<p>與w-converws用戶端之差異:</p>
 <ol>
-<li>形狀: 與w-converws-client相同，為{ msg: String, err: * }，msg為'can not create websocket'、'websocket error'、'can not find _id and output in data'、'can not send message'等。另外Worker端收到未知type時，資料為字串'type error: <type>'(此為本套件Worker端自身通報，非w-converws-client之形狀)</li>
-<li>差異: 非Web Worker版之err為原物件(如瀏覽器WebSocket之Event物件)；本套件之資料需經postMessage(structured clone)由Worker傳回呼叫端，而Event、函數、Symbol等不可複製之值會使postMessage拋DataCloneError。故Worker端照原資料傳送，拋DataCloneError時才改送可複製之摘要，此時呼叫端收到的err為摘要而非原物件</li>
-<li>摘要規則: 可複製之欄位(字串、數字、null、陣列、純物件等)保留；Event(如WebSocket連線錯誤事件)改為其type字串(通常為'error')；Error改為其message字串；函數改為'[Function]'；其餘不可複製之值與巢狀超過10層者改為String(值)。例如連不上伺服器時收到{ msg: 'websocket error', err: 'error' }</li>
-<li>可複製之err(字串、JSON資料，及瀏覽器支援複製Error時之Error物件)不轉換，原樣傳回；摘要仍無法送出時(如通道已關閉)該則訊息放棄，不使Worker崩潰</li>
-<li>因此呼叫端無法取得原Event物件(含target)</li>
+<li>函數不能跨執行緒: 不收opt.getToken(改給權杖字串opt.token, 執行中以setToken更換); opt.onTrace、opt.funLog不轉送至Worker。</li>
+<li>opt.signal仍可使用: 中止時呼叫端立即以signal.reason失敗, 並轉知Worker取消該呼叫(伺服器收到cancel)。</li>
+<li>終止用terminate()(取代close()): 立即結束Worker(不發connClose事件), 全部未落定之呼叫以'closed'失敗, 其後之呼叫亦以'closed'失敗。</li>
+<li>建立用戶端失敗(如給了w-converws已移除之opt.strSplitLength)時, 不於建構時拋錯: 發error事件, 其後之呼叫以同一訊息失敗。</li>
 </ol>
-<p>broadcast與deliver事件、execute結果之資料來自伺服器端之JSON，本即可複製，原樣傳回。</p></li></ul></dd>
+<p>建構時同步拋錯者(直接呼叫與new呼叫一致): opt非一般物件、給了opt.getToken、opt.token非字串、設定含不可structured clone之值、瀏覽器建不出Web Worker('can not create web worker', 原始例外於cause)。</p>
+<p>Web Worker建立後載入失敗(Worker程式碼語法錯誤或頂層拋錯、內容安全政策不允許blob: worker等)於建構時無法得知: 終止Worker, 發error事件(msg為'can not create web worker'), 全部呼叫以同一訊息失敗; 載入完成(Worker回就緒訊息)後之未捕捉錯誤不處置。</p>
+<p>連線時被伺服器拒絕(verifyConn不通過)後用戶端永久關閉、不再重連, setToken不能使之復原, 須terminate()後另建。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="webcaller.mjs.html">webcaller.mjs</a>, <a href="webcaller.mjs.html#line136">line 136</a>
+        <a href="webcaller.mjs.html">webcaller.mjs</a>, <a href="webcaller.mjs.html#line204">line 204</a>
     </li></ul></dd>
     
 
@@ -136,7 +138,67 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>&lt;script src="dist/w-converws-client-webworker.umd.js">&lt;/script>let opt = {    url: 'ws://localhost:8080',    token: '*',}//newlet WConverwsClient = window['w-converws-client-webworker']let wo = new WConverwsClient(opt)wo.on('open', function() {    console.log('client web: open')})wo.on('openOnce', function() {    console.log('client web: openOnce')    //execute    wo.execute('add', { p1: 1, p2: 2 },        function (prog) {            console.log('client web: execute prog=', prog)        })        .then(function(r) {            console.log('client web: execute: add=', r)        })    //broadcast    wo.broadcast('client web broadcast hi', function (prog) {        console.log('client web: broadcast prog=', prog)    })    //deliver    wo.deliver('client deliver hi', function (prog) {        console.log('client web: deliver prog=', prog)    })})wo.on('close', function() {    console.log('client web: close')})wo.on('error', function(err) {    console.log('client web: error=', err)    //連不上伺服器時, err為{ msg: 'websocket error', err: 'error' }, 其err為字串摘要})wo.on('reconn', function() {    console.log('client web: reconn')})wo.on('broadcast', function(data) {    console.log('client web: broadcast=', data)})// wo.on('deliver', function(data) { //伺服器目前無法針對client直接deliver//     console.log('client web: deliver=', data)// })</code></pre>
+    <pre class="prettyprint"><code>&lt;script src="dist/w-converws-client-webworker.umd.js">&lt;/script>
+
+let opt = {
+    url: 'ws://localhost:8080',
+    token: 'my-token',
+}
+
+//new
+let WConverwsClient = window['w-converws-client-webworker']
+let wo = new WConverwsClient(opt)
+
+wo.on('connOpen', function() {
+    console.log('client web: connOpen')
+
+    //execute
+    wo.execute('add', { p1: 1, p2: 2 },
+        function ({ prog, m }) {
+            console.log('client web: execute', m, prog)
+        })
+        .then(function(r) {
+            console.log('client web: execute: add=', r)
+        })
+        .catch(function(err) {
+            console.log('client web: execute failed=', err)
+        })
+
+    //push
+    wo.push('client web push hi', function ({ prog }) {
+        console.log('client web: push prog=', prog)
+    })
+        .then(function() {
+            console.log('client web: push done')
+        })
+
+})
+wo.on('connClose', function(reason) {
+    console.log('client web: connClose', reason)
+})
+wo.on('connReconnect', function() {
+    console.log('client web: connReconnect')
+})
+wo.on('serverPush', function(data, ctx) {
+    console.log('client web: serverPush', ctx.mode, data)
+})
+wo.on('error', function(msg) {
+    console.log('client web: error', msg)
+})
+
+//換權杖, 其後之呼叫與重連使用新權杖
+wo.setToken('new-token')
+
+//中止
+let ac = new AbortController()
+wo.execute('longTask', {}, null, { signal: ac.signal })
+    .catch(function(err) {
+        console.log('client web: aborted', err)
+    })
+ac.abort()
+
+//結束
+wo.terminate()</code></pre>
 
 
 
@@ -154,7 +216,11 @@
         <th>Type</th>
 
         
+        <th>Attributes</th>
+        
 
+        
+        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -180,10 +246,26 @@
             </td>
 
             
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
+                
+
+                
+                </td>
             
 
-            <td class="description last"><p>輸入設定參數物件</p>
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入設定參數物件, 須為一般物件; 除函數值外之鍵皆轉交w-converws之用戶端</p>
                 <h6>Properties</h6>
                 
 
@@ -246,7 +328,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入WebSocket伺服器ws網址，預設為'ws://localhost:8080'</p></td>
+            <td class="description last"><p>輸入WebSocket伺服器ws網址(ws:或wss:之絕對網址, 不得含片段'#')，預設為'ws://localhost:8080'</p></td>
         </tr>
 
     
@@ -281,19 +363,99 @@
             
                 <td class="default">
                 
-                    <code>'*'</code>
+                    <code>''</code>
                 
                 </td>
             
 
-            <td class="description last"><p>輸入使用者認證用token，預設為'*'</p></td>
+            <td class="description last"><p>輸入使用者認證用token字串，預設為''</p></td>
         </tr>
 
     
 
         <tr>
             
-                <td class="name"><code>strSplitLength</code></td>
+                <td class="name"><code>tokenType</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>'Bearer'</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入token類型字串，與token組成authorization(<code>${tokenType} ${token}</code>)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnection</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>true</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否自動重連</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnectionAttempts</code></td>
             
 
             <td class="type">
@@ -321,12 +483,252 @@
             
                 <td class="default">
                 
-                    <code>1000000</code>
+                    <code>Infinity</code>
                 
                 </td>
             
 
-            <td class="description last"><p>輸入傳輸封包長度整數，預設為1000000</p></td>
+            <td class="description last"><p>輸入連續重連之次數上限</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnectionDelay</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>1000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入首次重連延遲毫秒數(≥100)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>reconnectionDelayMax</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>5000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入重連延遲上限毫秒數</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>randomizationFactor</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>0.5</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入重連延遲之隨機偏移比例(0～1)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>chunkBytes</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>524288</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入每片位元組數(16384～1048576)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>maxMessageBytes</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>104857600</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入接收之單一訊息位元組上限</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>timeout</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>300000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入execute與push之閒置逾時毫秒數，0為不限</p></td>
         </tr>
 
     
@@ -359,7 +761,7 @@
 
         
 <div class="param-desc">
-    <p>回傳通訊物件，可監聽事件open、openOnce、close、error、reconn、broadcast、deliver，可使用函數execute、broadcast、deliver</p>
+    <p>回傳通訊物件，事件connOpen、connClose(reason)、connReconnect、error(msg)、serverPush(data, ctx)，函數execute(func, input, cbProgress, { signal })、push(data, cbProgress, { mode, signal })、setToken(token)、terminate()</p>
 </div>
 
 
@@ -418,7 +820,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 08:49:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 16 2026 20:36:51 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
