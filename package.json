@@ -1,17 +1,17 @@
 {
   "name": "w-converws-client-webworker",
-  "version": "1.0.114",
+  "version": "1.0.115",
   "description": "以Web Worker執行w-converws用戶端之瀏覽器端套件",
   "main": "dist/w-converws-client-webworker.umd.js",
   "dependencies": {
-    "w-converws": "^1.0.119",
-    "wsemi": "^1.9.116"
+    "w-converws": "^1.0.121",
+    "wsemi": "^1.9.117"
   },
   "devDependencies": {
     "promise-polyfill": "^8.3.0",
     "terser": "^5.51.4",
-    "w-package-tools": "^1.1.40",
-    "w-playwright": "^1.0.15"
+    "w-package-tools": "^1.1.41",
+    "w-playwright": "^1.0.16"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
