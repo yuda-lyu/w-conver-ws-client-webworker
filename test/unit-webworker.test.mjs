@@ -8,7 +8,7 @@ import genPm from 'wsemi/src/genPm.mjs'
 
 
 //本檔驗證src/webworker.mjs(worker端): 以假的WConverwsClient驅動, 並以MessageChannel模擬postMessage(不可複製者同瀏覽器與worker_threads拋DataCloneError)
-//真實w-converws用戶端與伺服器之往返見test/unit-mergeWorker.test.mjs與test/api-browser.test.mjs
+//真實w-conver-ws用戶端與伺服器之往返見test/unit-mergeWorker.test.mjs與test/api-browser.test.mjs
 
 
 //載入src/webworker.mjs(直接提供之classic script, 未壓縮)於vm沙箱
@@ -112,7 +112,7 @@ describe('unit-webworker: src/webworker.mjs', function() {
 
     it('init: 權杖不直接交給WConverwsClient而改給getToken; 其餘設定原樣轉交; 不改寫傳入之物件', function() {
 
-        //對應: README〈token與setToken〉「init不傳函數, worker以getToken取目前權杖」; w-converws用戶端給了opt.token即拋錯
+        //對應: README〈token與setToken〉「init不傳函數, worker以getToken取目前權杖」; w-conver-ws用戶端給了opt.token即拋錯
         let input = { url: 'ws://x:1', token: 'T1', chunkBytes: 16384 }
         let w = track(loadInited(input))
 
@@ -177,7 +177,7 @@ describe('unit-webworker: src/webworker.mjs', function() {
 
     it('建立WConverwsClient拋錯: 以error事件回報訊息, 其後之execute、push以同一訊息失敗(不懸置)', function() {
 
-        //對應: README〈與w-converws用戶端之差異〉第4點
+        //對應: README〈與w-conver-ws用戶端之差異〉第4點
         let msg = 'invalid opt.strSplitLength: removed, use opt.chunkBytes'
         let w = track(loadInited({ strSplitLength: 1 }, { failMessage: msg }))
         w.send({ _id: 'e1', type: 'execute', func: 'add', input: {}, signal: false })
@@ -277,7 +277,7 @@ describe('unit-webworker: src/webworker.mjs', function() {
 
     it('回覆之資料不可structured clone: 改回固定詞彙之失敗(呼叫端不懸置); 進度與事件送不出時放棄; 皆不外拋', async function() {
 
-        //對應: README〈與w-converws用戶端之差異〉「資料經structured clone往返」; 不使worker崩潰
+        //對應: README〈與w-conver-ws用戶端之差異〉「資料經structured clone往返」; 不使worker崩潰
         let w = track(loadInited())
 
         w.send({ _id: 'e1', type: 'execute', func: 'f', input: {}, signal: false })

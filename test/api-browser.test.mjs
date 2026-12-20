@@ -7,7 +7,7 @@ import startServer from './tools/wsServer.mjs'
 import assertDistUpToDate from './tools/distCheck.mjs'
 
 
-//本檔以Playwright受管之無頭Chromium(headless shell)載入重建後之dist, 對本機起之真實w-converws伺服器驗證(主執行緒、Web Worker、WebSocket皆為真實之瀏覽器行為)
+//本檔以Playwright受管之無頭Chromium(headless shell)載入重建後之dist, 對本機起之真實w-conver-ws伺服器驗證(主執行緒、Web Worker、WebSocket皆為真實之瀏覽器行為)
 //操作以page.evaluate呼叫套件介面(本套件無畫面), 故以api-為前綴
 //瀏覽器只啟動一個, 每案一個新context; 頁面與伺服器皆在127.0.0.1, 瀏覽器另以host-resolver-rules使一切外部主機無法解析
 
@@ -128,7 +128,7 @@ describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
         assert.strict.deepEqual(pageErrors, [])
     })
 
-    //serve, 起一個w-converws伺服器並於案末停止
+    //serve, 起一個w-conver-ws伺服器並於案末停止
     async function serve(opt) {
         let srv = await startServer(opt)
         servers.push(srv)

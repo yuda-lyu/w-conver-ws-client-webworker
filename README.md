@@ -1,21 +1,21 @@
-# w-converws-client-webworker
-A webworker wrapper for client of w-converws in browser. It is an enhanced package of w-converws-client.
+# w-conver-ws-client-webworker
+A webworker wrapper for client of w-conver-ws in browser. It is an enhanced package of w-conver-ws-client.
 
 ![language](https://img.shields.io/badge/language-JavaScript-orange.svg) 
-[![npm version](http://img.shields.io/npm/v/w-converws-client-webworker.svg?style=flat)](https://npmjs.org/package/w-converws-client-webworker) 
-[![license](https://img.shields.io/npm/l/w-converws-client-webworker.svg?style=flat)](https://npmjs.org/package/w-converws-client-webworker) 
-[![npm download](https://img.shields.io/npm/dt/w-converws-client-webworker.svg)](https://npmjs.org/package/w-converws-client-webworker) 
-[![npm download](https://img.shields.io/npm/dm/w-converws-client-webworker.svg)](https://npmjs.org/package/w-converws-client-webworker) 
-[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-converws-client-webworker.svg)](https://www.jsdelivr.com/package/npm/w-converws-client-webworker)
+[![npm version](http://img.shields.io/npm/v/w-conver-ws-client-webworker.svg?style=flat)](https://npmjs.org/package/w-conver-ws-client-webworker) 
+[![license](https://img.shields.io/npm/l/w-conver-ws-client-webworker.svg?style=flat)](https://npmjs.org/package/w-conver-ws-client-webworker) 
+[![npm download](https://img.shields.io/npm/dt/w-conver-ws-client-webworker.svg)](https://npmjs.org/package/w-conver-ws-client-webworker) 
+[![npm download](https://img.shields.io/npm/dm/w-conver-ws-client-webworker.svg)](https://npmjs.org/package/w-conver-ws-client-webworker) 
+[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-conver-ws-client-webworker.svg)](https://www.jsdelivr.com/package/npm/w-conver-ws-client-webworker)
 
 ## 定位
-以Web Worker執行w-converws用戶端之瀏覽器端套件
+以Web Worker執行w-conver-ws用戶端之瀏覽器端套件
 
 ## 何時用 / 不適用
 - 適用:瀏覽器端要把WebSocket通訊與資料封裝移到Web Worker執行,不在主執行緒做
-- 適用:伺服端使用`w-converws`之`w-converws-server`
-- 不適用:Node.js端,或不需要Web Worker之瀏覽器端,請用`w-converws`之`w-converws-client`
-- 不適用:本套件不含伺服端;socket.io之前後端請用`w-conversi`
+- 適用:伺服端使用`w-conver-ws`之`w-conver-ws-server`
+- 不適用:Node.js端,或不需要Web Worker之瀏覽器端,請用`w-conver-ws`之`w-conver-ws-client`
+- 不適用:本套件不含伺服端;socket.io之前後端請用`w-conver-socketio`
 
 ## API 一覽
 <!-- wpt:api:start files=webcaller.mjs -->
@@ -30,17 +30,17 @@ A webworker wrapper for client of w-converws in browser. It is an enhanced packa
 
 ### In a browser(UMD module):
 
-Add script for w-converws-client-webworker.
+Add script for w-conver-ws-client-webworker.
 ```alias
-<script src="https://yuda-lyu.github.io/w-converws-client-webworker/dist/w-converws-client-webworker.umd.js"></script>
+<script src="https://yuda-lyu.github.io/w-conver-ws-client-webworker/dist/w-converws-client-webworker.umd.js"></script>
 ```
 
-#### Example for w-converws-server:
-Use `WConverwsServer` of [`w-converws`](https://github.com/yuda-lyu/w-converws) (1.0.118 or later, protocol 2) to build the WebSocket Server.
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-converws-client-webworker/blob/master/srv.mjs)]
+#### Example for w-conver-ws-server:
+Use `WConverwsServer` of [`w-conver-ws`](https://github.com/yuda-lyu/w-conver-ws) (1.0.118 or later, protocol 2) to build the WebSocket Server.
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-ws-client-webworker/blob/master/srv.mjs)]
 
-#### Example for w-converws-client-webworker:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-converws-client-webworker/blob/master/web.html)]
+#### Example for w-conver-ws-client-webworker:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-ws-client-webworker/blob/master/web.html)]
 
 ```alias
 let opt = {
@@ -91,10 +91,10 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 
 ## 用法
 
-瀏覽器範例(伺服端見上方`w-converws-server`之範例連結):
+瀏覽器範例(伺服端見上方`w-conver-ws-server`之範例連結):
 
 ```alias
-<script src="https://yuda-lyu.github.io/w-converws-client-webworker/dist/w-converws-client-webworker.umd.js"></script>
+<script src="https://yuda-lyu.github.io/w-conver-ws-client-webworker/dist/w-converws-client-webworker.umd.js"></script>
 <script>
     let WConverwsClientWebworker = window['w-converws-client-webworker']
     try {
@@ -127,7 +127,7 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 | `error` | `msg`字串 | 錯誤 |
 | `serverPush` | `data`, `ctx` | 伺服端推送;`ctx`為唯讀之`{ mode }`,`pushAll`為`'broadcast'`,`pushTo`為`'deliver'` |
 
-語意與發出時機同`w-converws`之用戶端.
+語意與發出時機同`w-conver-ws`之用戶端.
 
 ### 函數
 
@@ -136,14 +136,14 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 | `execute(func, input, cbProgress, { signal })` | Promise | 呼叫伺服端函數;成功resolve伺服端之回覆(含`0`、`false`、`''`、`null`),失敗reject |
 | `push(data, cbProgress, { mode, signal })` | Promise | 推送資料給伺服端;伺服端收妥後resolve `undefined`,失敗reject;`mode`為`'deliver'`(預設)或`'broadcast'` |
 | `setToken(token)` | 無 | 更換權杖;非字串即拋錯 |
-| `terminate()` | 無 | 立即結束Web Worker(取代`w-converws`用戶端之`close()`);全部未落定之呼叫與其後之呼叫以`'closed'`失敗 |
+| `terminate()` | 無 | 立即結束Web Worker(取代`w-conver-ws`用戶端之`close()`);全部未落定之呼叫與其後之呼叫以`'closed'`失敗 |
 
 - 進度回呼`cbProgress`收到`{ prog, p, m }`:`prog`為0～100之整數,`p`為已傳位元組數,`m`為`'upload'`或`'download'`.
 - `func`、`input`、`data`與回覆經`postMessage`(structured clone)與二進位封包往返;不可複製之輸入(如函數)使呼叫reject `'invalid input: must be serializable'`.
 
 ### 權杖與`setToken`
 
-函數不能跨執行緒,故不收`w-converws`用戶端之`getToken`(給了`null`、`undefined`以外之值即拋錯;`null`、`undefined`視為未給),改給權杖字串`opt.token`;Web Worker每次(重)連線與每則請求以當下之權杖組`authorization`(`${tokenType} ${token}`),由伺服端之`verifyConn`驗證.權杖更新(換發、重新登入)時呼叫`setToken`:
+函數不能跨執行緒,故不收`w-conver-ws`用戶端之`getToken`(給了`null`、`undefined`以外之值即拋錯;`null`、`undefined`視為未給),改給權杖字串`opt.token`;Web Worker每次(重)連線與每則請求以當下之權杖組`authorization`(`${tokenType} ${token}`),由伺服端之`verifyConn`驗證.權杖更新(換發、重新登入)時呼叫`setToken`:
 
 ```alias
 wo.setToken(newToken)
@@ -166,8 +166,8 @@ ac.abort()
 
 ### 失敗訊息
 
-reject值與`error`事件值為`w-converws`用戶端之固定詞彙(如`'disconnected'`、`'closed'`、`'timeout'`、`'permission denied'`、`'handler error'`)或伺服端`pm.reject`之值;中止者為`signal.reason`.本套件另有:`'invalid func: must be a non-empty string'`、`'invalid input: must be serializable'`、`'invalid output: must be serializable'`、`'invalid opt.signal: must be an AbortSignal'`;`'type error: <type>'`為Web Worker收到不明訊息型別時之`error`事件值(經本套件之介面不會發生).
-建立用戶端失敗(如給了`w-converws`已移除之`opt.strSplitLength`)時不於建構時拋錯:發`error`事件,其後之呼叫以同一訊息失敗.
+reject值與`error`事件值為`w-conver-ws`用戶端之固定詞彙(如`'disconnected'`、`'closed'`、`'timeout'`、`'permission denied'`、`'handler error'`)或伺服端`pm.reject`之值;中止者為`signal.reason`.本套件另有:`'invalid func: must be a non-empty string'`、`'invalid input: must be serializable'`、`'invalid output: must be serializable'`、`'invalid opt.signal: must be an AbortSignal'`;`'type error: <type>'`為Web Worker收到不明訊息型別時之`error`事件值(經本套件之介面不會發生).
+建立用戶端失敗(如給了`w-conver-ws`已移除之`opt.strSplitLength`)時不於建構時拋錯:發`error`事件,其後之呼叫以同一訊息失敗.
 以下於建構時同步拋錯:`'invalid opt: must be a readable object'`、`'invalid opt.token: must be a readable value'`、`'invalid opt.getToken: must be a readable value'`(讀取該鍵時拋錯)、`'invalid opt.getToken: must not be given, use opt.token and setToken()'`、`'invalid opt.token: must be a string'`、`'invalid opt: must be serializable'`(設定含不可structured clone之值,如`URL`物件)、`'can not create web worker'`.`setToken`之引數非字串時同步拋`'invalid token: must be a string'`.
 `'can not create web worker'`表示Web Worker無法使用:瀏覽器建不出Web Worker(`Worker`不存在、建構拋錯)時,直接呼叫與`new`呼叫皆於建構時同步拋出此訊息之`Error`(瀏覽器之原始例外於`err.cause`).Web Worker建立後才載入失敗者(Worker程式碼語法錯誤、頂層求值拋錯、內容安全政策之`worker-src`不允許`blob:`等)建構時無法得知:終止Web Worker,發一次`error`事件,進行中與其後之呼叫皆以此訊息失敗.以Web Worker是否已回報載入完成區分兩階段,載入完成後之未捕捉錯誤本套件不處置(Web Worker續用).
 
@@ -175,7 +175,7 @@ reject值與`error`事件值為`w-converws`用戶端之固定詞彙(如`'disconn
 
 ### Upgrade Notes
 
-本版改用`w-converws` 1.0.118(協定2),介面與事件名全部改變,與舊版不相容,不留舊名之別名.**伺服端須同時升級**:協定2與舊協定無法互通;權杖改以`authorization`送出(舊版附於網址),伺服端須以`verifyConn`驗證.
+本版改用`w-conver-ws` 1.0.118(協定2),介面與事件名全部改變,與舊版不相容,不留舊名之別名.**伺服端須同時升級**:協定2與舊協定無法互通;權杖改以`authorization`送出(舊版附於網址),伺服端須以`verifyConn`驗證.
 
 | 舊版 | 本版 |
 | --- | --- |
@@ -202,10 +202,10 @@ git grep -nE "\.(broadcast|deliver)[[:space:]]*\("
 git grep -nE "strSplitLength|openOnce"
 git grep -nE "\.on\([[:space:]]*['\"]error['\"]"     # 逐一檢查是否仍讀 .msg、.err
 git grep -nE "\.execute[[:space:]]*\("               # 逐一檢查失敗處理與進度回呼之參數
-git grep -nE "w-converws-client-webworker|WConverwsClientWebworker"  # 逐一檢查建構處以try/catch處理, 移除對回傳值之null判斷
+git grep -nE "w-conver-ws-client-webworker|WConverwsClientWebworker"  # 逐一檢查建構處以try/catch處理, 移除對回傳值之null判斷
 ```
 
 前三項會一併命中其他套件之同名事件或函數(如DOM、串流),逐一辨認是否為本套件之物件.
 
 ## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-converws-client-webworker/WConverwsClientWebworker.html).
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-conver-ws-client-webworker/WConverwsClientWebworker.html).

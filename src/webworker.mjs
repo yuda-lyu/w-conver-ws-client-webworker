@@ -3,7 +3,7 @@
 //let WConverwsClient = self['w-converws-client']
 
 
-//此處需引用w-converws-client的iife及壓縮過的程式碼, 直接取得WConverwsClient
+//此處需引用w-conver-ws-client的iife及壓縮過的程式碼, 直接取得WConverwsClient
 //此處還需要添加promise, 因為可能用於ie11環境
 
 
@@ -22,7 +22,7 @@ function init(opt) {
         return
     }
 
-    //o, 權杖不可直接交給w-converws-client, 改由getToken取目前值(呼叫端以setToken更換)
+    //o, 權杖不可直接交給w-conver-ws-client, 改由getToken取目前值(呼叫端以setToken更換)
     let o = Object.assign({}, opt)
     token = typeof o.token === 'string' ? o.token : ''
     delete o.token
@@ -159,7 +159,7 @@ self.onmessage = function (e) {
         let ctrl = ctrls.get(data._id)
         if (ctrl !== undefined) {
             ctrls.delete(data._id)
-            ctrl.abort() //由w-converws-client通知伺服器取消
+            ctrl.abort() //由w-conver-ws-client通知伺服器取消
         }
     }
     else if (type === 'setToken') {

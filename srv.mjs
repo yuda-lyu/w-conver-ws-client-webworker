@@ -1,4 +1,4 @@
-import WConverwsServer from 'w-converws/src/WConverwsServer.mjs'
+import WConverwsServer from 'w-conver-ws/src/WConverwsServer.mjs'
 
 let opt = {
     port: 8080, //預設只綁定127.0.0.1; 需對外服務者明給host: '0.0.0.0'

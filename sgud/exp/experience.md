@@ -16,7 +16,7 @@
 
 ## 四、在 Node 以 `worker_threads` 模擬 Web Worker 測合併碼
 
-合併碼為 classic script,需 `self`、`postMessage`、`onmessage`;`w-converws` 的用戶端以 `typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope` 判斷處於 Web Worker 而改用 `self.WebSocket`(否則找 Node 的 `ws` 套件)。故前置碼須補:`globalThis.self = globalThis`、`globalThis.postMessage` 轉 `parentPort.postMessage`、`globalThis.WorkerGlobalScope`(類別,`Symbol.hasInstance` 回 `o === globalThis`)、並把 `parentPort` 訊息轉為 `onmessage({data})`。Node 24 之 worker thread 內有全域 `WebSocket`。以 `new Worker(code, { eval: true })` 載入時,頂層 `let` 屬 script 範圍,近似瀏覽器 classic worker。
+合併碼為 classic script,需 `self`、`postMessage`、`onmessage`;`w-conver-ws` 的用戶端以 `typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope` 判斷處於 Web Worker 而改用 `self.WebSocket`(否則找 Node 的 `ws` 套件)。故前置碼須補:`globalThis.self = globalThis`、`globalThis.postMessage` 轉 `parentPort.postMessage`、`globalThis.WorkerGlobalScope`(類別,`Symbol.hasInstance` 回 `o === globalThis`)、並把 `parentPort` 訊息轉為 `onmessage({data})`。Node 24 之 worker thread 內有全域 `WebSocket`。以 `new Worker(code, { eval: true })` 載入時,頂層 `let` 屬 script 範圍,近似瀏覽器 classic worker。
 
 ## 五、測試用 `WConverwsServer` 之注意
 
@@ -29,7 +29,7 @@
 
 ## 七、worker 回傳資料之 `DataCloneError`:瀏覽器與 Node 之差異,及測試如何模擬
 
-- 連不上伺服器時,`w-converws-client` 於 Web Worker 內以 `{ msg: 'websocket error', err: <WebSocket 之 Event> }` 通報 `error`;`Event` 是平台物件,`postMessage` 不能複製。真實 Chromium 實測:拋 `Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Event object could not be cloned`,**worker 不會結束**(瀏覽器中 worker 內未捕捉之例外只觸發頁面端 `error`),但該則 `error` 訊息遺失,呼叫端收不到事件(且每次重連再丟一次);Node 的 `worker_threads` 則是未捕捉例外使 worker 結束。兩者共通的後果:呼叫端收不到 `error`。
+- 連不上伺服器時,`w-conver-ws-client` 於 Web Worker 內以 `{ msg: 'websocket error', err: <WebSocket 之 Event> }` 通報 `error`;`Event` 是平台物件,`postMessage` 不能複製。真實 Chromium 實測:拋 `Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Event object could not be cloned`,**worker 不會結束**(瀏覽器中 worker 內未捕捉之例外只觸發頁面端 `error`),但該則 `error` 訊息遺失,呼叫端收不到事件(且每次重連再丟一次);Node 的 `worker_threads` 則是未捕捉例外使 worker 結束。兩者共通的後果:呼叫端收不到 `error`。
 - 測試不可用全域 `structuredClone` 模擬 `postMessage`:Node 的 `structuredClone(new Event('x'))` 回 `{}` 而不拋錯,與真實 `postMessage` 不同;改用 `worker_threads` 的 `MessageChannel`(`port1.postMessage` 拋 `DataCloneError`,`receiveMessageOnPort(port2)` 取複製結果)。「不可複製」之觸發值用真實的 WebSocket 錯誤事件(Node 全域 `WebSocket` 連至無人監聽之埠取得;單純 `new Event()` 在 Node 可複製,不具代表性),並以前提案確認它確實不可複製。
 - 以 `vm` 載入 `src/webworker.mjs` 時,被測碼內之 `Error` 是沙箱領域之 `Error`;測試要構造「`instanceof Error` 成立」之物件,須在沙箱內以 `vm.runInContext('new RangeError(...)', sandbox)` 建立,從主領域傳入之 `Error` 不成立。純物件判斷改用 `Object.prototype.toString`(跨領域有效)。
 
@@ -41,7 +41,7 @@
 
 2026-12 起本套件以 `w-playwright`(devDependency)起受管之 headless Chromium,測試為 `test/api-browser.test.mjs`:`http` 伺服器提供頁面與 `dist/*.umd.js`,頁面以 `page.evaluate` 呼叫介面,伺服端用 `test/tools/wsServer.mjs`;瀏覽器以 `--host-resolver-rules` 使外部主機無法解析。改 `src/` 後須先重建 `dist` 該測試才反映改動(單元測試讀 `src/`)。
 
-## 十、w-converws 協定 2 於本套件之要點
+## 十、w-conver-ws 協定 2 於本套件之要點
 
 - 用戶端 `getToken` 於每次(重)連線之握手前與每則請求時呼叫,故 worker 端保存權杖字串、`setToken` 只改該變數即可,不需重建用戶端;權杖為空時送出之 `authorization` 為 `'Bearer '`。
 - `pm.reject` 之伺服端值原樣到呼叫端;取消為「呼叫端立即失敗＋伺服端丟棄回覆」,測試以伺服端 `onTrace` 之 `reply-dropped` 證明取消已到達(同一連線訊息有序,先等其後之呼叫完成即可)。

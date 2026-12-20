@@ -5,7 +5,7 @@
 ## 版本與相依
 
 - `package.json` 版本 1.0.112(本輪改動未改版、未發布、未提交;版本與發布由使用者處理)。
-- `w-converws` 1.0.118(協定 2,核心為 `w-convercr` 1.0.2)、`wsemi` 1.9.115;測試用瀏覽器經 `w-playwright`(devDependency)。
+- `w-conver-ws` 1.0.118(協定 2,核心為 `w-conver-core` 1.0.2)、`wsemi` 1.9.115;測試用瀏覽器經 `w-playwright`(devDependency)。
 - 本版介面與事件名與舊版不相容,升版說明見 README〈Upgrade Notes〉。
 
 ## 功能現況
@@ -22,7 +22,7 @@
 ## 已知缺口與待辦
 
 - R3(worker 段語法等級不高於 iife 段)尚無自動化測試。
-- 連線時之驗證不通過(`permission denied`)即永久關閉,`setToken` 不能復原,須另建(上游 `w-converws` 之行為,已寫入 README)。
+- 連線時之驗證不通過(`permission denied`)即永久關閉,`setToken` 不能復原,須另建(上游 `w-conver-ws` 之行為,已寫入 README)。
 - `script.txt` 之建置用 Babel 註解列已過時,由使用者決定是否更新。
 - 專案根 `babel.config.js` 待全庫連動統一改(見規則帳本二)。
 - Web Worker 載入失敗以「是否已收到就緒訊息」判定(R10)。就緒訊息與 `error` 事件分屬不同工作來源,規格不保證次序;Chromium 無頭實測 400 次,就緒訊息皆先到。若 Worker 就緒後立即拋未捕捉錯誤(現行 worker 碼無此路徑)而事件先到,會被判為載入失敗。

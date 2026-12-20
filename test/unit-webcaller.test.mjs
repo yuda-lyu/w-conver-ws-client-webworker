@@ -403,7 +403,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
     it('execute之func非非空字串: reject固定詞彙, 不送出', async function() {
 
-        //對應: README〈execute〉(同w-converws用戶端之錯誤詞彙)
+        //對應: README〈execute〉(同w-conver-ws用戶端之錯誤詞彙)
         let { wo, posted } = make()
         for (let func of [undefined, null, '', 1, {}, () => {}]) {
             assert.strict.deepEqual(await state(wo.execute(func, 1)), { s: 'rejected', v: 'invalid func: must be a non-empty string' })
@@ -414,7 +414,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
     it('input不可structured clone: reject固定詞彙, 不影響其後之呼叫', async function() {
 
-        //對應: README〈與w-converws用戶端之差異〉「資料經structured clone往返」
+        //對應: README〈與w-conver-ws用戶端之差異〉「資料經structured clone往返」
         let { wo, wk, posted } = make()
         let p = wo.execute('f', { fn: () => {} })
         assert.strict.deepEqual(await state(p), { s: 'rejected', v: 'invalid input: must be serializable' })
@@ -464,7 +464,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
     it('opt.signal非AbortSignal(含讀取拋錯): reject固定詞彙並發error事件, 不送出', async function() {
 
-        //對應: README〈取消〉(同w-converws用戶端: reject並發error)
+        //對應: README〈取消〉(同w-conver-ws用戶端: reject並發error)
         let { wo, posted } = make()
         let errs = []
         wo.on('error', (m) => errs.push(m))

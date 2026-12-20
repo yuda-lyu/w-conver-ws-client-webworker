@@ -1,7 +1,7 @@
-import WConverwsServer from 'w-converws/src/WConverwsServer.mjs'
+import WConverwsServer from 'w-conver-ws/src/WConverwsServer.mjs'
 
 
-//起一個真實之w-converws伺服器(port=0由系統配發, 實際埠取自funLog之'listening'事件), 並提供以事件同步之等待工具
+//起一個真實之w-conver-ws伺服器(port=0由系統配發, 實際埠取自funLog之'listening'事件), 並提供以事件同步之等待工具
 //opt轉交WConverwsServer; onExecute(func, input, pm, ctx)未給時提供add、echo
 async function startServer(opt = {}) {
     let { port: portWant = 0, onExecute = null, ...rest } = opt

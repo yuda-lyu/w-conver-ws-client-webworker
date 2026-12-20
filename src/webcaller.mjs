@@ -107,14 +107,14 @@ function parseOpt(opt) {
 /**
  * 於瀏覽器(Browser)通過Web Worker建立WebSocket使用者端物件
  *
- * 本套件於Web Worker內執行w-converws之用戶端(WConverwsClient), 事件與方法之語意同該用戶端, 資料經postMessage(structured clone)往返主執行緒與Worker。
+ * 本套件於Web Worker內執行w-conver-ws之用戶端(WConverwsClient), 事件與方法之語意同該用戶端, 資料經postMessage(structured clone)往返主執行緒與Worker。
  *
- * 與w-converws用戶端之差異:
+ * 與w-conver-ws用戶端之差異:
  *
  * 1. 函數不能跨執行緒: 不收opt.getToken(改給權杖字串opt.token, 執行中以setToken更換); opt.onTrace、opt.funLog不轉送至Worker。
  * 2. opt.signal仍可使用: 中止時呼叫端立即以signal.reason失敗, 並轉知Worker取消該呼叫(伺服器收到cancel)。
  * 3. 終止用terminate()(取代close()): 立即結束Worker(不發connClose事件), 全部未落定之呼叫以'closed'失敗, 其後之呼叫亦以'closed'失敗。
- * 4. 建立用戶端失敗(如給了w-converws已移除之opt.strSplitLength)時, 不於建構時拋錯: 發error事件, 其後之呼叫以同一訊息失敗。
+ * 4. 建立用戶端失敗(如給了w-conver-ws已移除之opt.strSplitLength)時, 不於建構時拋錯: 發error事件, 其後之呼叫以同一訊息失敗。
  *
  * 建構時同步拋錯者(直接呼叫與new呼叫一致): opt非一般物件、給了opt.getToken、opt.token非字串、設定含不可structured clone之值、瀏覽器建不出Web Worker('can not create web worker', 原始例外於cause)。
  *
@@ -123,7 +123,7 @@ function parseOpt(opt) {
  * 連線時被伺服器拒絕(verifyConn不通過)後用戶端永久關閉、不再重連, setToken不能使之復原, 須terminate()後另建。
  *
  * @class
- * @param {Object} [opt={}] 輸入設定參數物件, 須為一般物件; 除函數值外之鍵皆轉交w-converws之用戶端
+ * @param {Object} [opt={}] 輸入設定參數物件, 須為一般物件; 除函數值外之鍵皆轉交w-conver-ws之用戶端
  * @param {String} [opt.url='ws://localhost:8080'] 輸入WebSocket伺服器ws網址(ws:或wss:之絕對網址, 不得含片段'#')，預設為'ws://localhost:8080'
  * @param {String} [opt.token=''] 輸入使用者認證用token字串，預設為''
  * @param {String} [opt.tokenType='Bearer'] 輸入token類型字串，與token組成authorization(`${tokenType} ${token}`)

@@ -14,9 +14,9 @@ import assertDistUpToDate from './tools/distCheck.mjs'
 //本檔驗證「合併後worker程式碼」(promise polyfill + WConverwsClient iife + src/webworker.mjs 壓縮碼, 由toolg/gMergeWorker.mjs產製)
 //1. 已提交產物(srcTemp/WConverwsClient_WebworkerMerge.mjs/.b64與dist內嵌之b64)
 //2. 現場執行toolg/gMergeWorker.mjs於暫存資料夾所得產物(確保建置腳本於當前工具鏈安裝下仍可執行且產物可用)
-//兩者皆須: 可解析(clearCode刪換行後仍合法)、以Web Worker語意載入後能對真實w-converws伺服器完成往返
+//兩者皆須: 可解析(clearCode刪換行後仍合法)、以Web Worker語意載入後能對真實w-conver-ws伺服器完成往返
 //
-//「Web Worker語意」於nodejs以worker_threads模擬: 補self、postMessage、onmessage轉接、WorkerGlobalScope(w-converws用以判斷處於Web Worker並改用self.WebSocket)
+//「Web Worker語意」於nodejs以worker_threads模擬: 補self、postMessage、onmessage轉接、WorkerGlobalScope(w-conver-ws用以判斷處於Web Worker並改用self.WebSocket)
 //真瀏覽器之Web Worker見test/api-browser.test.mjs; src/webworker.mjs之各分支見test/unit-webworker.test.mjs
 
 
@@ -221,7 +221,7 @@ function suite(title, getPaths) {
 
         it('合併碼含promise polyfill、WConverwsClient與worker入口', function() {
 
-            //對應: src/webworker.mjs註解(需引用w-converws-client的iife及promise)與self.onmessage
+            //對應: src/webworker.mjs註解(需引用w-conver-ws-client的iife及promise)與self.onmessage
             assert.strict.equal(code.includes('WConverwsClient'), true)
             assert.strict.equal(code.includes('self.onmessage'), true)
             assert.strict.equal(code.includes('Promise'), true)
@@ -346,7 +346,7 @@ function suite(title, getPaths) {
 
         it('init連不上伺服器(reconnection為false): 呼叫端收到system error disconnected, 其後之呼叫reject, worker未崩潰', async function() {
 
-            //對應: w-converws用戶端之「不會再重連者為終止」
+            //對應: w-conver-ws用戶端之「不會再重連者為終止」
             let portNone = await getFreePort()
             let wk2 = new Worker(codePrelude + '\n' + code, { eval: true })
             let inbox2 = createInbox(wk2, 'client(connect refused)')

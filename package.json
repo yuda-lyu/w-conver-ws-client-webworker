@@ -1,10 +1,10 @@
 {
-  "name": "w-converws-client-webworker",
-  "version": "1.0.117",
-  "description": "以Web Worker執行w-converws用戶端之瀏覽器端套件",
+  "name": "w-conver-ws-client-webworker",
+  "version": "1.0.118",
+  "description": "以Web Worker執行w-conver-ws用戶端之瀏覽器端套件",
   "main": "dist/w-converws-client-webworker.umd.js",
   "dependencies": {
-    "w-converws": "^1.0.123",
+    "w-conver-ws": "^1.0.124",
     "wsemi": "^1.9.119"
   },
   "devDependencies": {
@@ -19,7 +19,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yuda-lyu/w-converws-client-webworker.git"
+    "url": "git+https://github.com/yuda-lyu/w-conver-ws-client-webworker.git"
   },
   "keywords": [
     "package",
@@ -27,7 +27,7 @@
     "wrapper",
     "webworker",
     "websocket",
-    "w-converws",
+    "w-conver-ws",
     "browser",
     "web worker",
     "背景執行緒",

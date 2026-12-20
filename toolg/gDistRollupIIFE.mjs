@@ -1,7 +1,7 @@
 import rollupFiles from 'w-package-tools/src/rollupFiles.mjs'
 
 
-let fdSrc = './node_modules/w-converws/src/'
+let fdSrc = './node_modules/w-conver-ws/src/'
 let fdTar = './srcTemp/'
 let format = 'iife'
 let bSourcemap = false
