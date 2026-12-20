@@ -1,11 +1,11 @@
 {
   "name": "w-conver-ws-client-webworker",
-  "version": "1.0.118",
+  "version": "1.0.119",
   "description": "以Web Worker執行w-conver-ws用戶端之瀏覽器端套件",
   "main": "dist/w-converws-client-webworker.umd.js",
   "dependencies": {
-    "w-conver-ws": "^1.0.124",
-    "wsemi": "^1.9.119"
+    "w-conver-ws": "^1.0.125",
+    "wsemi": "^1.9.120"
   },
   "devDependencies": {
     "promise-polyfill": "^8.3.0",
