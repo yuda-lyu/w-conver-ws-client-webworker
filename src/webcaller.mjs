@@ -208,6 +208,10 @@ function WConverwsClientWebworker(opt) {
     let o = parseOpt(opt)
 
 
+    //idInit, 先於建立Worker: 執行環境不提供crypto.getRandomValues時拋出其原因, 不遺留Worker
+    let idInit = genID()
+
+
     //ee
     let ee = new Evem()
 
@@ -231,7 +235,7 @@ function WConverwsClientWebworker(opt) {
     //postMessage
     try {
         wk.postMessage({
-            _id: genID(),
+            _id: idInit,
             type: 'init',
             input: o,
         })

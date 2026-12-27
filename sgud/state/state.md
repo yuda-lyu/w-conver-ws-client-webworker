@@ -34,5 +34,5 @@
 
 ## 最近一次驗證
 
-- 見本檔末次更新時之 `npm test`(82 案):`test/all.test.mjs`、`test/unit-webcaller.test.mjs`、`test/unit-webworker.test.mjs`、`test/unit-mergeWorker.test.mjs`、`test/api-browser.test.mjs`。
+- 2026-12-27,1.0.121 之後,wsemi 1.9.128、w-conver-ws 1.0.128:`npm test` 83 案全過(建構時之識別碼先於建立 Worker 產生):`test/all.test.mjs`、`test/unit-webcaller.test.mjs`、`test/unit-webworker.test.mjs`、`test/unit-mergeWorker.test.mjs`、`test/api-browser.test.mjs`。
 - 讀 `dist/` 之測試(`unit-mergeWorker`、`api-browser`)開跑前以 `test/tools/distCheck.mjs` 確認建置產物與現行 `src/` 一致(R11);不一致時失敗並指出建置指令,須先建置。

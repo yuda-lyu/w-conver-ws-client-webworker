@@ -450,6 +450,7 @@ describe('unit-mergeWorker', function() {
                 terminate() {}
             }
             let sandbox = {
+                crypto: globalThis.crypto, //訊息識別碼之亂數來源, 瀏覽器皆有
                 Blob: FakeBlob,
                 Worker: FakeWorker,
                 URL: {

@@ -157,6 +157,21 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
     })
 
+    it('執行環境不提供crypto.getRandomValues: 建構時同步throw其原因(不得報成設定不可序列化)且不建立Worker', function() {
+
+        //對應: README〈失敗訊息〉
+        let desc = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+        Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true })
+        try {
+            assert.throws(() => make({ url: 'ws://x:1' }), { message: 'crypto.getRandomValues is not available' })
+        }
+        finally {
+            Object.defineProperty(globalThis, 'crypto', desc)
+        }
+        assert.strict.equal(FakeWorker.instances.length, 0)
+
+    })
+
     it('讀取即拋錯之鍵: token、getToken拒絕; 其餘視為未給', function() {
 
         //對應: dspec V11(每鍵讀一次, 讀取拋錯即無效; 安全鍵拒絕, 一般鍵取預設)
