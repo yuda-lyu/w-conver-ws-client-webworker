@@ -824,12 +824,51 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
         })
 
-        it('onTrace、funLog為函數者不轉送; 其餘鍵給了函數者以無效值轉送, 不當成未給', function() {
+        it('onTrace為函數者與funLog(不論何值)不轉送; 其餘鍵給了函數者以無效值轉送, 不當成未給', function() {
 
             //對應: README〈設定〉; rulebook R8
             let f = () => {}
             assert.strict.deepEqual(make({ onTrace: f, funLog: f, timeout: f, notDeclared: f }).wk.posted[0].input, { timeout: {}, notDeclared: {} })
-            assert.strict.deepEqual(make({ onTrace: 'x', funLog: 1 }).wk.posted[0].input, { onTrace: 'x', funLog: 1 })
+            assert.strict.deepEqual(make({ onTrace: 'x', funLog: 1 }).wk.posted[0].input, { onTrace: 'x' })
+
+        })
+
+        it('funLog給了非函數: 視為未給, debug為true時由主執行緒警告一次(不含值)', function() {
+
+            //對應: README〈設定〉; rulebook R8、R15
+            for (let [debug, n] of [[true, 1], [false, 0]]) {
+                let warns = []
+                let keepWarn = console.warn
+                console.warn = (...args) => warns.push(args)
+                try {
+                    make({ debug, funLog: 'secret-value' })
+                    make({ debug, funLog: null })
+                    make({ debug, funLog: () => {} })
+                }
+                finally {
+                    console.warn = keepWarn
+                }
+                assert.strict.equal(warns.length, n)
+                assert.strict.equal(warns.every((r) => /invalid opt\.funLog: must be a function, using default none$/.test(r[0]) && !/secret/.test(JSON.stringify(r))), true)
+            }
+
+        })
+
+        it('函數型設定鍵之全集: w-conver-ws用戶端只有getToken、onTrace、funLog三鍵收函數(多出者本套件須另定處置)', function() {
+
+            //對應: rulebook R8(三鍵各有規則, 其餘鍵給了函數者屬無效)
+            let f = () => 1
+            let accepts = (k) => {
+                try {
+                    return WConverwsClient.parseOpt({ [k]: f })[k] === f
+                }
+                catch (err) {
+                    return false //url等給了無效值即拋錯者
+                }
+            }
+            let names = Object.keys(WConverwsClient.parseOpt({}))
+            assert.strict.equal(names.length >= 15, true)
+            assert.strict.deepEqual(names.filter(accepts).sort(), ['funLog', 'getToken', 'onTrace'])
 
         })
 
@@ -989,6 +1028,61 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
             assert.match(logs[1].detail.message, /listener saw/)
             for (let r of logs) {
                 assert.strict.equal(/tok-(OLD|NEW)/.test(`${r.label}${JSON.stringify(r.safe)}${r.detail.message}${r.detail.stack}`), false)
+            }
+
+        })
+
+        it('Worker轉送之診斷: 交給funLog者為(label, safe, detail), 細節另遮罩目前之權杖; 不發事件', function() {
+
+            //對應: README〈設定〉funLog; rulebook R15
+            let { wo, wk } = make({ token: 'tok-NOW-123456', funLog })
+            assert.strict.equal(wk.posted[0].noDetail, false)
+            let fired = []
+            for (let name of ['error', 'diag', 'connClose']) {
+                wo.on(name, () => fired.push(name))
+            }
+            wk.reply({ _id: 'diag', args: ['[w-conver-ws client] invalid opt.window: x', { fn: 'w-conver-ws client', reason: 'r', key: 'window' }] })
+            wk.reply({ _id: 'diag', args: ['hello failed', undefined, new Error('bad Bearer tok-NOW-123456')] })
+            wk.reply({ _id: 'diag', args: ['handshake timeout', { code: 'timeout', notDeclared: 1 }] })
+            assert.strict.deepEqual(logs.map((r) => r.label), ['[w-conver-ws client] invalid opt.window: x', 'hello failed', 'handshake timeout'])
+            assert.strict.deepEqual(logs.map((r) => r.safe), [{ fn: 'w-conver-ws client', reason: 'r', key: 'window' }, undefined, { code: 'timeout' }])
+            assert.strict.deepEqual([logs[0].detail, logs[2].detail], [undefined, undefined])
+            assert.strict.equal(logs[1].detail instanceof Error, true)
+            assert.strict.equal(/^bad /.test(logs[1].detail.message), true)
+            assert.strict.equal(/tok-NOW/.test(`${logs[1].detail.message}${logs[1].detail.stack}`), false)
+            assert.strict.deepEqual(fired, [])
+
+        })
+
+        it('Worker轉送之診斷: 未給funLog者寫console一次, 設定警告為warn且只有訊息, 其餘為error; logDetail為true者含細節', function() {
+
+            //對應: README〈設定〉; rulebook R15
+            for (let [logDetail, noDetail] of [[undefined, true], [false, true], ['true', true], [true, false]]) {
+                let errs = []
+                let warns = []
+                let keepError = console.error
+                let keepWarn = console.warn
+                console.error = (...args) => errs.push(args)
+                console.warn = (...args) => warns.push(args)
+                try {
+                    let { wk } = make({ logDetail })
+                    assert.strict.equal(wk.posted[0].noDetail, noDetail, String(logDetail))
+                    wk.reply({ _id: 'diag', args: ['invalid opt.window: x', { fn: 'f', reason: 'r', key: 'window' }] })
+                    wk.reply({ _id: 'diag', args: ['connect failed', { code: 'c1' }, new Error('detail text')] })
+                }
+                finally {
+                    console.error = keepError
+                    console.warn = keepWarn
+                }
+                assert.strict.deepEqual(warns, [['invalid opt.window: x']])
+                assert.strict.equal(errs.length, 1)
+                assert.strict.equal(errs[0][0], 'connect failed')
+                if (noDetail) {
+                    assert.strict.deepEqual(errs[0][1], { code: 'c1' })
+                }
+                else {
+                    assert.strict.equal(errs[0][1].message, 'detail text')
+                }
             }
 
         })

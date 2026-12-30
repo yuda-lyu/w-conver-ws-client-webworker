@@ -311,6 +311,41 @@ describe('unit-webworker: src/webworker.mjs', function() {
 
     })
 
+    it('診斷: 用戶端之funLog一律轉送主執行緒(本執行緒無console可用), 引數個數與內容原樣; 細節不可複製者改為(unprintable); 送不出時不外拋', function() {
+
+        //對應: README〈設定〉funLog「含Web Worker內之診斷」; rulebook R15
+        let w = track(loadInited({ url: 'ws://x:1', logDetail: true }))
+        let funLog = w.ee.opts[0].funLog
+        let ctx = Object.freeze({ fn: 'f1', reason: 'r1', key: 'k1' })
+        funLog('two args', ctx)
+        funLog('three args', undefined, new TypeError('d1'))
+        funLog('symbol detail', { code: 'c1' }, { a: Symbol('s') })
+        assert.strict.deepEqual(w.posted.map((m) => m._id), ['diag', 'diag', 'diag'])
+        assert.strict.deepEqual(w.posted[0], { _id: 'diag', args: ['two args', { fn: 'f1', reason: 'r1', key: 'k1' }] })
+        assert.strict.deepEqual(w.posted[1].args.slice(0, 2), ['three args', undefined])
+        assert.strict.equal(w.posted[1].args[2] instanceof TypeError, true)
+        assert.strict.equal(w.posted[1].args[2].message, 'd1')
+        assert.strict.deepEqual(w.posted[2], { _id: 'diag', args: ['symbol detail', { code: 'c1' }, '(unprintable)'] })
+
+        w.sandbox.postMessage = () => {
+            throw new Error('port closed')
+        }
+        assert.doesNotThrow(() => funLog('after close', undefined, 1))
+        assert.strict.equal(w.posted.length, 3)
+
+    })
+
+    it('診斷: 主執行緒不需細節(init帶noDetail)時, 以noDetail告知用戶端不取細節; 其餘值皆為要取', function() {
+
+        //對應: rulebook R15
+        for (let [msg, want] of [[{ noDetail: true }, true], [{ noDetail: false }, false], [{}, false], [{ noDetail: 1 }, false]]) {
+            let w = track(loadWorkerSrc())
+            w.send({ _id: 'i1', type: 'init', input: {}, ...msg })
+            assert.strict.equal(w.ee.opts[0].funLog.noDetail, want, JSON.stringify(msg))
+        }
+
+    })
+
     it('未知type: 回error事件「type error: <type>」', function() {
 
         //對應: README〈事件〉error訊息

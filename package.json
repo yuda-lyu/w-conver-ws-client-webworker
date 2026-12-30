@@ -1,6 +1,6 @@
 {
   "name": "w-conver-ws-client-webworker",
-  "version": "1.0.124",
+  "version": "1.0.125",
   "description": "以Web Worker執行w-conver-ws用戶端之瀏覽器端套件",
   "main": "dist/w-converws-client-webworker.umd.js",
   "dependencies": {

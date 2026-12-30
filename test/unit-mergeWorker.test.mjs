@@ -368,6 +368,33 @@ function suite(title, getPaths) {
 
         })
 
+        it('診斷: 真實用戶端之設定警告與失敗皆以diag訊息送回, Worker內不寫console; 細節不含權杖, 不需細節者不送', async function() {
+
+            //對應: rulebook R15; dspec〈診斷輸出與遮罩〉D2(worker內不直接輸出)
+            let preludeConsole = `for (let k of ['log', 'info', 'warn', 'error', 'debug']) { console[k] = () => self.postMessage({ _id: 'console', k }) }\n`
+            for (let noDetail of [false, true]) {
+                let wk2 = new Worker(codePrelude + '\n' + preludeConsole + code, { eval: true })
+                let inbox2 = createInbox(wk2, 'client(diag)')
+                try {
+                    let input = { url: server.url, token: 'tok-SECRET-1'.repeat(2000), debug: true, chunkBytes: 1, notDeclared: 1 }
+                    wk2.postMessage({ _id: 'id1', type: 'init', input, noDetail })
+                    await inbox2.wait((m) => m._id === 'system' && m.func === 'error', 'system error(token too long)')
+                    let diags = inbox2.box.filter((m) => m._id === 'diag').map((m) => m.args)
+                    let warns = diags.filter((a) => a[1] && a[1].fn !== undefined)
+                    let fails = diags.filter((a) => !(a[1] && a[1].fn !== undefined))
+                    assert.strict.deepEqual(warns.map((a) => a[1].key).sort(), ['chunkBytes', 'notDeclared'])
+                    assert.strict.equal(fails.length >= 1, true)
+                    assert.strict.deepEqual(fails.map((a) => a.length > 2), fails.map(() => !noDetail))
+                    assert.strict.equal(JSON.stringify(diags.map((a) => [a[0], a[1], String(a[2] && a[2].message)])).includes('tok-SECRET'), false)
+                    assert.strict.deepEqual(inbox2.box.filter((m) => m._id === 'console'), [])
+                }
+                finally {
+                    await wk2.terminate()
+                }
+            }
+
+        })
+
         it('內嵌之用戶端與已安裝之w-conver-ws同一版: 對無效之url以相同訊息拒絕, 不改連預設網址', async function() {
 
             //對應: sgud/rule/rulebook.md R5(內嵌碼由已安裝之w-conver-ws建出)

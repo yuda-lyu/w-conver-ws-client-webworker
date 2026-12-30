@@ -14,8 +14,23 @@ let errInit = null //建立wo失敗時之訊息, 其後之呼叫皆以此失敗
 let ctrls = new Map() //_id -> AbortController, 供呼叫端中止
 
 
+//genFunLog, 產生交給用戶端之診斷輸出函數: 本執行緒不寫console, 一律以訊息轉送, 由主執行緒之出口輸出; noDetail為true(主執行緒不需細節)者不取細節
+function genFunLog(noDetail) {
+    let funLog = function(...args) { //args為[label, safe]或[label, safe, detail], 細節已由用戶端遮罩
+        try {
+            self.postMessage({ _id: 'diag', args })
+        }
+        catch (err) { //細節不可structured clone(如含Symbol)者只以固定詞彙表示
+            sendMessage({ _id: 'diag', args: [args[0], args[1], '(unprintable)'] })
+        }
+    }
+    funLog.noDetail = noDetail
+    return funLog
+}
+
+
 //init
-function init(opt) {
+function init(opt, noDetail) {
 
     //check
     if (wo !== null) {
@@ -27,6 +42,7 @@ function init(opt) {
     token = typeof o.token === 'string' ? o.token : ''
     delete o.token
     o.getToken = () => token
+    o.funLog = genFunLog(noDetail)
 
     //wo, 注意webworker.mjs是直接提供程式碼, 故此處WConverwsClient因無import會被eslint提示錯誤
     try {
@@ -150,7 +166,7 @@ self.onmessage = function (e) {
     let type = data.type
 
     if (type === 'init') {
-        init(data.input)
+        init(data.input, data.noDetail === true)
     }
     else if (type === 'execute' || type === 'push') {
         request(data)

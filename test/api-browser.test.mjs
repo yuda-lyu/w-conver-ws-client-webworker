@@ -676,6 +676,29 @@ describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
 
     })
 
+    it('診斷: 給了opt.funLog者, Web Worker內用戶端之設定警告與連線失敗皆交給它, 瀏覽器之console無任何輸出', async function() {
+
+        //對應: README〈設定〉funLog; rulebook R15
+        let srv = await serve()
+        let msgs = []
+        page.on('console', (m) => msgs.push(m.text()))
+        await page.evaluate((url) => {
+            window.diags = []
+            window.log = []
+            let WConverwsClientWebworker = window['w-converws-client-webworker']
+            let wo = new WConverwsClientWebworker({ url, debug: true, window: 99, reconnection: false, token: 'tok-SECRET-1'.repeat(2000), funLog: (label, safe, detail) => window.diags.push([label, safe, String(detail && detail.message)]) })
+            wo.on('error', (msg) => window.log.push({ name: 'error', args: [msg] }))
+        }, srv.url)
+        await waitEvent(page, 'error')
+        let diags = await page.evaluate(() => window.diags)
+        assert.strict.equal(diags.length >= 2, true)
+        assert.strict.equal(diags[0][1].key, 'window')
+        assert.strict.equal(/invalid opt\.window: must be /.test(diags[0][0]), true)
+        assert.strict.equal(JSON.stringify(diags).includes('tok-SECRET'), false)
+        assert.strict.deepEqual(msgs, [])
+
+    })
+
     it('舊用法: 給opt.getToken即拋錯; 給已移除之opt.strSplitLength則發error且呼叫以同一訊息失敗', async function() {
 
         //對應: README〈Upgrade Notes〉

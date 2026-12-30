@@ -4,8 +4,8 @@
 
 ## 版本與相依
 
-- `package.json` 版本 1.0.123;現行 `src/` 之行為晚於 1.0.123,差異見 README〈晚於1.0.123之版本〉(版本與發布由使用者處理)。
-- `w-conver-ws` 1.0.131(協定 2,核心為 `w-conver-core` 1.0.15)、`wsemi` 1.9.132;測試用瀏覽器經 `w-playwright`(devDependency)。
+- `package.json` 版本 1.0.124;現行 `src/` 之行為晚於 1.0.124,差異見 README〈晚於1.0.124之版本〉(版本與發布由主控處理)。
+- `w-conver-ws` 1.0.131(協定 2,核心為 `w-conver-core` 1.0.16)、`wsemi` 1.9.132;測試用瀏覽器經 `w-playwright`(devDependency)。
 - `srcTemp/` 之合併碼由上列版本建出;`dist/` 由發布列重建,兩者是否同步見 R11。
 - 自舊協定升級之說明見 README〈Upgrade Notes〉。
 
@@ -34,9 +34,14 @@
 - 本版合併碼之 iife 段含 ES2018 語法,不支援 IE11。
 - `test/all.test.mjs` 為恆真之佔位檔,不構成覆蓋;計算案數時須扣除 1。
 - 版控內之 `dist/` 與現行 `src/` 不符時,`unit-mergeWorker` 之「版控內之 dist 等於由現行 src 重產者」案列為 pending(R11);發布前重建 `dist/` 後須為通過。
-- Worker 內用戶端之診斷(設定警告、連線被拒之原因等)由 Worker 直接輸出於瀏覽器之 console(`opt.logDetail` 有效),`opt.funLog` 收不到。跨套件之診斷規格要求 worker 內不直接輸出、傳回主執行緒之出口,尚未做(須於 `src/webworker.mjs` 給用戶端 `funLog` 並以訊息轉送)。
 
 ## 最近一次驗證
+
+### Worker 內之診斷改由主執行緒輸出(2026-12-30)
+
+- 晚於 1.0.124,wsemi 1.9.132、w-conver-ws 1.0.131、w-conver-core 1.0.16:`npm test` 124 案全數通過(`dist` 已由現行 `src` 重建)。
+- 新增 8 案、改寫 1 案(R8、R15);對改前之 `src` 跑 `unit-webcaller`、`unit-webworker` 得 6 案轉紅(其餘為上游鍵表之守門與須建置產物者)。
+- 變異檢查(`src` 改動之列,80 個):殺掉 77 個;存活 3 個中 2 個為警告字樣未驗(已補斷言)、1 個為設定警告多帶之細節引數(已移除)。
 
 ### ww1786(2026-12-30)
 

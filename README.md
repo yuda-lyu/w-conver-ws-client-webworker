@@ -126,10 +126,12 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 | `url` | 建構時同步拋錯,規則與訊息同`w-conver-ws`之用戶端;未給者為`'ws://localhost:8080'` |
 | `token`、`getToken` | 建構時同步拋錯(見〈權杖與`setToken`〉、〈失敗訊息〉) |
 | `onTrace` | 不支援:給了函數者略過 |
-| `funLog` | 給了函數者只收主執行緒之診斷(監聽者與進度回呼之失敗),不轉送至Web Worker |
+| `funLog` | 視為未給(`opt.debug`為`true`時警告).給了函數者收全部診斷:主執行緒之監聽者與進度回呼之失敗,以及Web Worker內用戶端之設定警告與失敗(以訊息送回,由主執行緒呼叫) |
 | 其餘 | 轉交Web Worker內之`w-conver-ws`用戶端,由其判定:無效(含給了函數、讀取時拋錯)者取預設 |
 
-`opt.debug`為`true`時,Web Worker內之用戶端對無效值與未宣告之鍵各警告一次,輸出於瀏覽器之console,只列鍵名不含值.
+`opt.debug`為`true`時,Web Worker內之用戶端對無效值與未宣告之鍵各警告一次,只列鍵名不含值.
+
+診斷一律由主執行緒輸出,Web Worker內不寫console:給了`opt.funLog`者交給它(`(label, safe, detail)`;設定警告為`(訊息, { fn, reason, key })`),未給者寫瀏覽器之console(設定警告用`console.warn`,失敗用`console.error`).來自Web Worker之細節經`postMessage`往返,其中之錯誤物件只保留名稱、訊息與堆疊;已呼叫`terminate()`者,尚未送達之診斷不輸出.
 
 ### 事件
 
@@ -190,6 +192,13 @@ reject值與`error`事件值為`w-conver-ws`用戶端之固定詞彙(如`'discon
 `'can not create web worker'`表示Web Worker無法使用:瀏覽器建不出Web Worker(`Worker`不存在、建構拋錯)時,直接呼叫與`new`呼叫皆於建構時同步拋出此訊息之`Error`(瀏覽器之原始例外於`err.cause`).Web Worker建立後才載入失敗者(Worker程式碼語法錯誤、頂層求值拋錯、內容安全政策之`worker-src`不允許`blob:`等)建構時無法得知:終止Web Worker,發一次`error`事件,進行中與其後之呼叫皆以此訊息失敗.以Web Worker是否已回報載入完成區分兩階段,載入完成後之未捕捉錯誤本套件不處置(Web Worker續用).
 
 ## Breaking changes
+
+### 晚於1.0.124之版本
+
+| 項目 | 改前 | 改後 | 使用端該怎麼改 |
+| --- | --- | --- | --- |
+| Web Worker內用戶端之診斷(設定警告、連線與握手之失敗) | 由Web Worker寫瀏覽器之console,`opt.funLog`收不到 | 由主執行緒輸出:給了`opt.funLog`者只交給它,未給者寫console | `opt.funLog`會多收到這些診斷;以`label`分辨 |
+| `opt.funLog`給了非函數而`opt.debug`為`true` | 警告之開頭為`[w-conver-ws client]` | 開頭為`[w-conver-ws-client-webworker]` | 通常不必改 |
 
 ### 晚於1.0.123之版本
 
