@@ -173,12 +173,18 @@ function parseOpt(opt) {
     }
     rd.strict('url', null, isWsUrl, 'a ws: or wss: URL string without a fragment')
 
-    //input, 函數不能跨執行緒: onTrace、funLog不轉送; 其餘鍵給了函數或讀取拋錯者屬給了而無效, 以空物件(對各鍵皆為無效值)代之, 使用戶端之處置同直接給它
+    //funLog, 只供主執行緒之出口, 不轉送(Worker內之診斷一律轉送回主執行緒), 故無效者於此警告
+    let funLog = rd('funLog', null, isCallbackFun, 'a function', 'none')
+
+    //input, 函數不能跨執行緒: onTrace給了函數者不轉送; 其餘鍵給了函數或讀取拋錯者屬給了而無效, 以空物件(對各鍵皆為無效值)代之, 使用戶端之處置同直接給它
     let input = {}
     names.forEach((k) => {
+        if (k === 'funLog') {
+            return
+        }
         let v = rd.read(k)
         let isFun = typeof v === 'function'
-        if (isFun &amp;&amp; (k === 'onTrace' || k === 'funLog')) {
+        if (isFun &amp;&amp; k === 'onTrace') {
             return
         }
         input[k] = isFun || rd.status(k) === 'unreadable' ? {} : v
@@ -188,7 +194,7 @@ function parseOpt(opt) {
         input,
         token: typeof token === 'string' ? token : '',
         logDetail: rd.read('logDetail'),
-        funLog: rd.read('funLog'),
+        funLog,
     }
 }
 
@@ -200,12 +206,12 @@ function parseOpt(opt) {
  *
  * 與w-conver-ws用戶端之差異:
  *
- * 1. 函數不能跨執行緒: 不收opt.getToken(改給權杖字串opt.token, 執行中以setToken更換); opt.onTrace不支援(給了函數者略過); opt.funLog只收主執行緒之診斷(監聽者與進度回呼之失敗), 不轉送至Worker, Worker內之診斷與設定警告輸出於console; 其餘鍵給了函數者視為給了而無效。
+ * 1. 函數不能跨執行緒: 不收opt.getToken(改給權杖字串opt.token, 執行中以setToken更換); opt.onTrace不支援(給了函數者略過); opt.funLog於主執行緒呼叫, Worker內用戶端之診斷(設定警告與失敗)以訊息送回後一併交給它, 其細節之錯誤物件只保留名稱、訊息與堆疊; 其餘鍵給了函數者視為給了而無效。
  * 2. opt.signal仍可使用: 中止時呼叫端立即以signal.reason失敗, 並轉知Worker取消該呼叫(伺服器收到cancel)。
  * 3. 終止用terminate()(取代close()): 立即結束Worker(不發connClose事件), 全部未落定之呼叫以'closed'失敗, 其後之呼叫不論引數是否有效皆以'closed'失敗且不發事件(close()之後, func、signal無效或signal已中止者仍以其自身之原因失敗)。
  * 4. 建立用戶端失敗(如給了w-conver-ws已移除之opt.strSplitLength)時, 不於建構時拋錯: 發error事件, 其後之呼叫以同一訊息失敗。
  *
- * 設定: 只讀opt之自有屬性(含不可列舉者), 每鍵只讀一次, 不改寫opt; undefined與null為未給。opt.token、opt.getToken、opt.url以外之鍵由Worker內之w-conver-ws用戶端判定, 給了而無效(含給了函數、讀取拋錯)者取預設, opt.debug為true時對無效者與未宣告之鍵各警告一次(不含值)。
+ * 設定: 只讀opt之自有屬性(含不可列舉者), 每鍵只讀一次, 不改寫opt; undefined與null為未給。opt.token、opt.getToken、opt.url、opt.funLog以外之鍵由Worker內之w-conver-ws用戶端判定, 給了而無效(含給了函數、讀取拋錯)者取預設, opt.debug為true時對無效者與未宣告之鍵各警告一次(不含值)。
  *
  * 建構時同步拋錯者(直接呼叫與new呼叫一致): opt非一般物件或其鍵無法列舉、給了opt.getToken、opt.token非字串、opt.url給了而無效、設定含不可structured clone之值(函數除外)、瀏覽器建不出Web Worker('can not create web worker', 原始例外於cause)。
  *
@@ -214,7 +220,7 @@ function parseOpt(opt) {
  * 連線時被伺服器拒絕(verifyConn不通過)後用戶端永久關閉、不再重連, setToken不能使之復原, 須terminate()後另建。
  *
  * @class
- * @param {Object} [opt={}] 輸入設定參數物件, 須為一般物件; 除onTrace、funLog外之鍵皆轉交w-conver-ws之用戶端
+ * @param {Object} [opt={}] 輸入設定參數物件, 須為一般物件; 除funLog與給了函數之onTrace外, 各鍵皆轉交w-conver-ws之用戶端
  * @param {String} [opt.url='ws://localhost:8080'] 輸入WebSocket伺服器ws網址(ws:或wss:之絕對網址, 不得含片段'#')，預設為'ws://localhost:8080'，給了而無效時同步拋錯
  * @param {String} [opt.token=''] 輸入使用者認證用token字串，預設為''
  * @param {String} [opt.tokenType='Bearer'] 輸入token類型字串，與token組成authorization(`${tokenType} ${token}`)
@@ -226,9 +232,9 @@ function parseOpt(opt) {
  * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入接收之單一訊息位元組上限
  * @param {Integer} [opt.timeout=300000] 輸入execute與push之閒置逾時毫秒數，0為不限
- * @param {Function} [opt.funLog] 輸入主執行緒之診斷輸出函數(label, safe, detail)=>{}，未給時寫console；細節經遮罩，不含權杖
+ * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}，於主執行緒呼叫，含Web Worker內用戶端之診斷，未給時寫console(設定警告為warn，失敗為error)；細節經遮罩，不含權杖
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節
- * @param {Boolean} [opt.debug=false] 輸入設定無效或有未宣告之鍵時是否警告(由Worker輸出於console，不含值)
+ * @param {Boolean} [opt.debug=false] 輸入設定無效或有未宣告之鍵時是否警告(不含值)
  * @returns {Object} 回傳通訊物件，事件connOpen、connClose(reason)、connReconnect、error(msg)、serverPush(data, ctx)，函數execute(func, input, cbProgress, { signal })、push(data, cbProgress, { mode, signal })、setToken(token)、terminate()
  * @example
  *
@@ -314,8 +320,19 @@ function WConverwsClientWebworker(opt) {
     let token = po.token
 
 
-    //diag, 主執行緒之診斷輸出(監聽者與進度回呼之失敗), 輸出當下遮罩目前之權杖
-    let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { safeKeys: ['code'], secrets: () => authSecrets(token) })
+    //diag, 診斷輸出之唯一出口(主執行緒之監聽者與進度回呼之失敗, 及Worker內用戶端轉送者), 輸出當下遮罩目前之權杖; safeKeys含用戶端之各鍵與其設定警告之fn、reason、key
+    let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { safeKeys: ['code', 'apiType', 'count', 'fn', 'reason', 'key'], secrets: () => authSecrets(token) })
+
+
+    //diagWorker, 輸出Worker內用戶端轉送之診斷(原等級不隨訊息而來): 設定警告(safe帶fn)用console.warn且只輸出訊息(safe之內容已在其中), 其餘為失敗用console.error
+    function diagWorker(args) {
+        let [label, safe] = args
+        if (safe &amp;&amp; safe.fn !== undefined) {
+            diag(label, po.funLog === null ? undefined : safe, undefined, 'warn') //設定警告沒有細節
+            return
+        }
+        diag(label, safe, args.length > 2 ? () => args[2] : undefined, 'error')
+    }
 
 
     //emitSafe, 同w-conver-ws用戶端(w-conver-core之emitSafe): 逐一呼叫監聽者並各自隔離, 失敗者記診斷並發error('listener threw'); error事件之監聽者失敗只隔離(防遞迴)
@@ -380,6 +397,7 @@ function WConverwsClientWebworker(opt) {
             _id: idInit,
             type: 'init',
             input: po.input,
+            noDetail: po.funLog === null &amp;&amp; po.logDetail !== true, //無人收細節者, Worker不取亦不送
         })
     }
     catch (err) {
@@ -599,6 +617,11 @@ function WConverwsClientWebworker(opt) {
             return
         }
 
+        if (_id === 'diag') {
+            diagWorker(data.args)
+            return
+        }
+
         if (_id === 'system') {
 
             //args, ctx經postMessage後不再凍結, 復原為唯讀
@@ -666,7 +689,7 @@ export default WConverwsClientWebworker
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 21:56:05 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 23:59:35 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
