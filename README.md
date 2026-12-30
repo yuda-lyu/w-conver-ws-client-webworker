@@ -22,7 +22,7 @@ A webworker wrapper for client of w-conver-ws in browser. It is an enhanced pack
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WConverwsClientWebworker | [opt], [opt.url], [opt.token], [opt.tokenType], [opt.reconnection], [opt.reconnectionAttempts], [opt.reconnectionDelay], [opt.reconnectionDelayMax], [opt.randomizationFactor], [opt.chunkBytes], [opt.maxMessageBytes], [opt.timeout] | 於瀏覽器(Browser)通過Web Worker建立WebSocket使用者端物件 |
+| WConverwsClientWebworker | [opt], [opt.url], [opt.token], [opt.tokenType], [opt.reconnection], [opt.reconnectionAttempts], [opt.reconnectionDelay], [opt.reconnectionDelayMax], [opt.randomizationFactor], [opt.chunkBytes], [opt.maxMessageBytes], [opt.timeout], [opt.funLog], [opt.logDetail], [opt.debug] | 於瀏覽器(Browser)通過Web Worker建立WebSocket使用者端物件 |
 
 <!-- wpt:api:end -->
 
@@ -117,6 +117,20 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 </script>
 ```
 
+### 設定
+
+`opt`須為一般物件;只讀其自有屬性(含不可列舉者),每鍵只讀一次,不改寫`opt`;`undefined`與`null`為未給.
+
+| 鍵 | 給了而無效時 |
+| --- | --- |
+| `url` | 建構時同步拋錯,規則與訊息同`w-conver-ws`之用戶端;未給者為`'ws://localhost:8080'` |
+| `token`、`getToken` | 建構時同步拋錯(見〈權杖與`setToken`〉、〈失敗訊息〉) |
+| `onTrace` | 不支援:給了函數者略過 |
+| `funLog` | 給了函數者只收主執行緒之診斷(監聽者與進度回呼之失敗),不轉送至Web Worker |
+| 其餘 | 轉交Web Worker內之`w-conver-ws`用戶端,由其判定:無效(含給了函數、讀取時拋錯)者取預設 |
+
+`opt.debug`為`true`時,Web Worker內之用戶端對無效值與未宣告之鍵各警告一次,輸出於瀏覽器之console,只列鍵名不含值.
+
 ### 事件
 
 | 事件 | 參數 | 發生時機 |
@@ -129,6 +143,8 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 
 語意與發出時機同`w-conver-ws`之用戶端.
 
+監聽者逐一呼叫並各自隔離:某監聽者拋錯(或回傳之Promise被拒)時,其餘監聽者照常執行,並發一次`error`事件(`'listener threw'`);`error`事件之監聽者自己拋錯者不再發.錯誤細節只進診斷輸出:給了`opt.funLog`者交給它(`(label, safe, detail)`),未給者寫console(預設只有固定詞彙,`opt.logDetail`為`true`時另含細節);細節經遮罩,不含權杖.
+
 ### 函數
 
 | 函數 | 回傳 | 說明 |
@@ -136,9 +152,11 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 | `execute(func, input, cbProgress, { signal })` | Promise | 呼叫伺服端函數;成功resolve伺服端之回覆(含`0`、`false`、`''`、`null`),失敗reject |
 | `push(data, cbProgress, { mode, signal })` | Promise | 推送資料給伺服端;伺服端收妥後resolve `undefined`,失敗reject;`mode`為`'deliver'`(預設)或`'broadcast'` |
 | `setToken(token)` | 無 | 更換權杖;非字串即拋錯 |
-| `terminate()` | 無 | 立即結束Web Worker(取代`w-conver-ws`用戶端之`close()`);全部未落定之呼叫與其後之呼叫以`'closed'`失敗 |
+| `terminate()` | 無 | 立即結束Web Worker(取代`w-conver-ws`用戶端之`close()`);全部未落定之呼叫與其後之呼叫以`'closed'`失敗,其後之呼叫不發事件 |
 
-- 進度回呼`cbProgress`收到`{ prog, p, m }`:`prog`為0～100之整數,`p`為已傳位元組數,`m`為`'upload'`或`'download'`.
+- 進度回呼`cbProgress`收到`{ prog, p, m }`:`prog`為0～100之整數,`p`為已傳位元組數,`m`為`'upload'`或`'download'`.回呼拋錯(或回傳之Promise被拒)不影響該呼叫,每次呼叫只記一次診斷,不發`error`事件.
+- `terminate()`之後,`execute`、`push`不檢查引數,一律以`'closed'`失敗;`w-conver-ws`用戶端之`close()`之後,`func`無效、`signal`無效或已中止者仍以其自身之原因失敗.
+- 於輸入之取值器(getter)內呼叫`terminate()`或中止該呼叫之`signal`者,該呼叫分別以`'closed'`、`signal.reason`失敗.
 - `func`、`input`、`data`與回覆經`postMessage`(structured clone)與二進位封包往返;不可複製之輸入(如函數)使呼叫reject `'invalid input: must be serializable'`.
 
 ### 權杖與`setToken`
@@ -166,12 +184,28 @@ ac.abort()
 
 ### 失敗訊息
 
-reject值與`error`事件值為`w-conver-ws`用戶端之固定詞彙(如`'disconnected'`、`'closed'`、`'timeout'`、`'permission denied'`、`'handler error'`)或伺服端`pm.reject`之值;中止者為`signal.reason`.本套件另有:`'invalid func: must be a non-empty string'`、`'invalid input: must be serializable'`、`'invalid output: must be serializable'`、`'invalid opt.signal: must be an AbortSignal'`;`'type error: <type>'`為Web Worker收到不明訊息型別時之`error`事件值(經本套件之介面不會發生).
+reject值與`error`事件值為`w-conver-ws`用戶端之固定詞彙(如`'disconnected'`、`'closed'`、`'timeout'`、`'permission denied'`、`'handler error'`;只見於`error`事件者如`'listener threw'`)或伺服端`pm.reject`之值;中止者為`signal.reason`.本套件另有:`'invalid func: must be a non-empty string'`、`'invalid input: must be serializable'`、`'invalid output: must be serializable'`、`'invalid opt.signal: must be an AbortSignal'`;`'type error: <type>'`為Web Worker收到不明訊息型別時之`error`事件值(經本套件之介面不會發生).
 建立用戶端失敗(如給了`w-conver-ws`已移除之`opt.strSplitLength`)時不於建構時拋錯:發`error`事件,其後之呼叫以同一訊息失敗.
-以下於建構時同步拋錯:`'invalid opt: must be a readable object'`、`'invalid opt.token: must be a readable value'`、`'invalid opt.getToken: must be a readable value'`(讀取該鍵時拋錯)、`'invalid opt.getToken: must not be given, use opt.token and setToken()'`、`'invalid opt.token: must be a string'`、`'invalid opt: must be serializable'`(設定含不可structured clone之值,如`URL`物件)、`'can not create web worker'`、`'crypto.getRandomValues is not available'`(執行環境不提供亂數來源,瀏覽器皆有).`setToken`之引數非字串時同步拋`'invalid token: must be a string'`.
+以下於建構時同步拋錯:`'invalid opt: must be a readable object'`(`opt`非一般物件,或其鍵無法列舉)、`'invalid opt.url: must be a ws: or wss: URL string without a fragment'`(給了而無效)、`'invalid opt.token: must be a readable value'`、`'invalid opt.getToken: must be a readable value'`(讀取該鍵時拋錯)、`'invalid opt.getToken: must not be given, use opt.token and setToken()'`、`'invalid opt.token: must be a string'`、`'invalid opt: must be serializable'`(設定含不可structured clone之值,如`Symbol`或內含函數之物件;直接給函數者見〈設定〉)、`'can not create web worker'`、`'crypto.getRandomValues is not available'`(執行環境不提供亂數來源,瀏覽器皆有).`setToken`之引數非字串時同步拋`'invalid token: must be a string'`.
 `'can not create web worker'`表示Web Worker無法使用:瀏覽器建不出Web Worker(`Worker`不存在、建構拋錯)時,直接呼叫與`new`呼叫皆於建構時同步拋出此訊息之`Error`(瀏覽器之原始例外於`err.cause`).Web Worker建立後才載入失敗者(Worker程式碼語法錯誤、頂層求值拋錯、內容安全政策之`worker-src`不允許`blob:`等)建構時無法得知:終止Web Worker,發一次`error`事件,進行中與其後之呼叫皆以此訊息失敗.以Web Worker是否已回報載入完成區分兩階段,載入完成後之未捕捉錯誤本套件不處置(Web Worker續用).
 
 ## Breaking changes
+
+### 晚於1.0.123之版本
+
+內嵌之`w-conver-ws`用戶端更新為1.0.131(原為1.0.129或更早),線上格式不變,伺服端不必同時升級;用戶端行為之改變另見該套件README〈晚於1.0.129之版本〉.
+
+| 項目 | 改前 | 改後 | 使用端該怎麼改 |
+| --- | --- | --- | --- |
+| `opt.url`給了而無效(非`ws:`、`wss:`之絕對網址、含片段`#`、空字串、函數、`URL`物件) | 改連預設之`ws://localhost:8080`;`URL`物件者拋`'invalid opt: must be serializable'` | 建構時同步拋`'invalid opt.url: must be a ws: or wss: URL string without a fragment'` | 給完整之網址字串;要用預設者不給該鍵(或給`undefined`、`null`),不以空字串代替;網址來自設定或使用者輸入者,以`try`/`catch`包住建構 |
+| 其餘鍵給了函數,或讀取時拋錯 | 視為未給,無訊息 | 視為給了而無效:取預設,`opt.debug`為`true`時警告;已移除之鍵(如`strSplitLength`)則發`error`事件且呼叫失敗 | 移除該鍵或改給有效之值 |
+| `opt`之不可列舉之自有屬性 | 不讀(`token`因此成為空權杖) | 照讀 | 通常不必改 |
+| `opt`之鍵無法列舉(如Proxy之陷阱拋錯) | 拋出原本之錯誤 | 拋`'invalid opt: must be a readable object'` | 改給一般物件 |
+| 事件監聽者拋錯 | 其後之監聽者不執行,錯誤成為頁面之未捕捉錯誤 | 其餘監聽者照常,發`error('listener threw')`,細節只進診斷輸出 | 靠頁面之`error`、`unhandledrejection`收集監聽者之錯誤者,改監聽`error`事件或給`opt.funLog` |
+| 進度回呼拋錯 | 錯誤成為頁面之未捕捉錯誤 | 只記診斷 | 同上,給`opt.funLog` |
+| `opt.funLog` | 不作用 | 收主執行緒之診斷 | 不必改;不需要者移除該鍵 |
+| `terminate()`之後,引數無效或`signal`已中止之呼叫 | 以`'invalid func: …'`、`'invalid opt.signal: …'`、`signal.reason`失敗,`signal`無效者另發`error`事件 | 一律以`'closed'`失敗,不發事件 | 不以該等訊息判斷是否已終止 |
+| 於輸入之取值器內呼叫`terminate()`或中止 | 該呼叫永不落定,或未取消 | 以`'closed'`、`signal.reason`失敗,並取消該呼叫 | 不必改 |
 
 ### Upgrade Notes
 

@@ -1,18 +1,13 @@
-import fs from 'fs'
 import http from 'http'
-import path from 'path'
 import assert from 'assert'
 import wpw from 'w-playwright'
 import startServer from './tools/wsServer.mjs'
-import assertDistUpToDate from './tools/distCheck.mjs'
+import buildFromSrc from './tools/distCheck.mjs'
 
 
-//本檔以Playwright受管之無頭Chromium(headless shell)載入重建後之dist, 對本機起之真實w-conver-ws伺服器驗證(主執行緒、Web Worker、WebSocket皆為真實之瀏覽器行為)
+//本檔以Playwright受管之無頭Chromium(headless shell)載入由現行src重產之dist(見test/tools/distCheck.mjs), 對本機起之真實w-conver-ws伺服器驗證(主執行緒、Web Worker、WebSocket皆為真實之瀏覽器行為)
 //操作以page.evaluate呼叫套件介面(本套件無畫面), 故以api-為前綴
 //瀏覽器只啟動一個, 每案一個新context; 頁面與伺服器皆在127.0.0.1, 瀏覽器另以host-resolver-rules使一切外部主機無法解析
-
-
-let fpDist = path.resolve('dist/w-converws-client-webworker.umd.js')
 
 
 //頁面: 載入dist, make(opt)建立用戶端並記錄全部事件於window.log; outcome(pm)將Promise之結果轉為可回傳之物件
@@ -49,6 +44,7 @@ function waitEvent(page, name, n = 1) {
 describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
     this.timeout(120000)
 
+    let dist = null //由現行src重產之dist內容
     let web = null
     let base = null
     let browser = null
@@ -64,7 +60,7 @@ describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
         //取得與啟動瀏覽器: 可能遇首次安裝, 時限取啟動套件之建議常數
         assert.strict.equal(Number.isSafeInteger(wpw.LAUNCH_HOOK_TIMEOUT_MS) && wpw.LAUNCH_HOOK_TIMEOUT_MS > 0, true)
         this.timeout(wpw.LAUNCH_HOOK_TIMEOUT_MS)
-        assertDistUpToDate('apiBrowser') //本檔讀dist, 與現行src不符者不得據以驗證
+        dist = buildFromSrc('apiBrowser').dist
         await wpw.ensureChromium()
         browser = await wpw.launchChromium({ headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] })
 
@@ -80,7 +76,7 @@ describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
             }
             else if (req.url === '/dist/w-converws-client-webworker.umd.js') {
                 res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' })
-                res.end(fs.readFileSync(fpDist))
+                res.end(dist)
             }
             else {
                 res.writeHead(404)
@@ -542,6 +538,141 @@ describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
         assert.strict.deepEqual(r, [{ ok: true, value: 'done' }, { ok: true, value: 'next' }])
         assert.strict.equal((await pageLog()).some((e) => e.name === 'error'), false)
         assert.strict.equal(await page.evaluate(() => window.terminated), 0)
+
+    })
+
+    it('Blob網址: 連續建立與終止200次, 每個Worker皆載入完成, 建立與撤銷之網址逐一相同', async function() {
+
+        //對應: rulebook R12; 撤銷於建立當下即為之, 以真實之Worker確認不影響載入
+        let r = await page.evaluate(async () => {
+            let created = []
+            let revoked = []
+            let create = URL.createObjectURL.bind(URL)
+            let revoke = URL.revokeObjectURL.bind(URL)
+            URL.createObjectURL = (blob) => {
+                created.push(create(blob))
+                return created[created.length - 1]
+            }
+            URL.revokeObjectURL = (url) => {
+                revoked.push(url)
+                revoke(url)
+            }
+            let NativeWorker = window.Worker
+            let readies = []
+            window.Worker = function(url) {
+                let wk = new NativeWorker(url)
+                readies.push(new Promise((resolve) => {
+                    wk.addEventListener('message', (e) => e.data._id === 'ready' && resolve('ready'))
+                    wk.addEventListener('error', () => resolve('error'))
+                }))
+                return wk
+            }
+            let WConverwsClientWebworker = window['w-converws-client-webworker']
+            for (let i = 0; i < 10; i++) {
+                let wos = Array.from({ length: 20 }, () => new WConverwsClientWebworker({ url: 'ws://127.0.0.1:1' }))
+                await Promise.all(readies)
+                wos.forEach((wo) => wo.terminate())
+            }
+            let states = await Promise.all(readies)
+            return { states: states.filter((s) => s === 'ready').length, created: created.length, same: JSON.stringify(created) === JSON.stringify(revoked) }
+        })
+        assert.strict.deepEqual(r, { states: 200, created: 200, same: true })
+
+    })
+
+    it('送出時執行輸入之取值器: 其內terminate以closed失敗; 其內中止以signal.reason失敗且伺服器收到取消', async function() {
+
+        //對應: README〈函數〉terminate、〈取消〉; structured clone同步執行取值器為真實瀏覽器之行為
+        let held = []
+        let srv = await serve({
+            onExecute: (func, input, pm) => {
+                if (func === 'hold') {
+                    held.push(pm)
+                }
+                else {
+                    pm.resolve(input)
+                }
+            },
+        })
+        await make({ url: srv.url })
+        await waitEvent(page, 'connOpen')
+        let r = await page.evaluate(async () => {
+            window.inputOf = (fn) => Object.defineProperty({}, 'x', {
+                enumerable: true,
+                get() {
+                    fn()
+                    return 1
+                },
+            })
+            let ac = new AbortController()
+            let a = await window.outcome(window.wo.execute('hold', window.inputOf(() => ac.abort('why')), null, { signal: ac.signal }))
+            let b = await window.outcome(window.wo.execute('echo', 'after'))
+            return [a, b]
+        })
+        assert.strict.deepEqual(r, [{ ok: false, err: 'why' }, { ok: true, value: 'after' }])
+
+        //該呼叫已送達伺服器者, 取消亦已送達(同一連線之訊息有序): 其後之回覆被丟棄
+        for (let pm of held) {
+            pm.resolve('late')
+            await srv.waitLog((r) => r[0] === 'trace' && r[1].type === 'reply-dropped', 'reply-dropped')
+        }
+
+        let c = await page.evaluate(() => window.outcome(window.wo.execute('echo', window.inputOf(() => window.wo.terminate()))))
+        assert.strict.deepEqual(c, { ok: false, err: 'closed' })
+
+    })
+
+    it('監聽者與進度回呼拋錯: 其餘監聽者照常並發error「listener threw」, 呼叫照常落定, 頁面無未捕捉錯誤', async function() {
+
+        //對應: README〈事件〉、〈函數〉(同w-conver-ws用戶端); 頁面錯誤由afterEach擋
+        let srv = await serve()
+        await page.evaluate((url) => {
+            window.diags = []
+            let WConverwsClientWebworker = window['w-converws-client-webworker']
+            let wo = new WConverwsClientWebworker({ url, funLog: (label, safe) => window.diags.push([label, safe]) })
+            window.log = []
+            wo.on('connOpen', () => {
+                throw new Error('boom')
+            })
+            wo.on('connOpen', () => window.log.push({ name: 'second' }))
+            wo.on('error', (msg) => window.log.push({ name: 'error', args: [msg] }))
+            window.wo = wo
+        }, srv.url)
+        await waitEvent(page, 'second')
+        let r = await page.evaluate(() => window.outcome(window.wo.execute('add', { p1: 1, p2: 2 }, async () => {
+            throw new Error('cb boom')
+        })))
+        assert.strict.deepEqual(r, { ok: true, value: 3 })
+        assert.strict.deepEqual((await pageLog()).filter((e) => e.name === 'error').map((e) => e.args), [['listener threw']])
+        assert.strict.deepEqual(await page.evaluate(() => window.diags), [['listener threw', { code: 'connOpen' }], ['cbProgress threw', undefined]])
+
+    })
+
+    it('設定: url無效即同步拋錯; opt.debug為true時Worker內之用戶端對無效值與未宣告之鍵各警告一次, 不含值', async function() {
+
+        //對應: README〈設定〉
+        let srv = await serve()
+        let msgs = []
+        page.on('console', (m) => msgs.push([m.type(), m.text()]))
+        let thrown = await page.evaluate(() => {
+            try {
+                window.make({ url: () => 'ws://127.0.0.1:1' })
+                return null
+            }
+            catch (err) {
+                return err.message
+            }
+        })
+        assert.strict.equal(thrown, 'invalid opt.url: must be a ws: or wss: URL string without a fragment')
+
+        await page.evaluate((url) => window.make({ url, debug: true, token: 'tok-SECRET-1', chunkBytes: () => 'secret-value', reconnectDelay: 1, onTrace: () => {} }), srv.url)
+        await waitEvent(page, 'connOpen')
+        let r = await page.evaluate(() => window.outcome(window.wo.execute('add', { p1: 1, p2: 2 })))
+        assert.strict.deepEqual(r, { ok: true, value: 3 })
+        assert.strict.deepEqual(msgs.map((m) => m[0]), ['warning', 'warning'])
+        assert.strict.equal(msgs.filter((m) => /invalid opt\.reconnectDelay: unknown option, ignored/.test(m[1])).length, 1)
+        assert.strict.equal(msgs.filter((m) => /invalid opt\.chunkBytes: must be an integer from 16384 to 1048576, using default 524288/.test(m[1])).length, 1)
+        assert.strict.equal(msgs.some((m) => /secret/i.test(m[1])), false)
 
     })
 

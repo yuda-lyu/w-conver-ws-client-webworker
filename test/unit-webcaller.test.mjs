@@ -1,5 +1,6 @@
 import assert from 'assert'
 import b642str from 'wsemi/src/b642str.mjs'
+import WConverwsClient from 'w-conver-ws/src/WConverwsClient.mjs'
 import WConverwsClientWebworker from '../src/webcaller.mjs'
 
 
@@ -51,9 +52,26 @@ async function state(pm) {
 }
 
 
+//msgUrl, url給了而無效之訊息(同w-conver-ws用戶端)
+let msgUrl = 'invalid opt.url: must be a ws: or wss: URL string without a fragment'
+
+
+//caughtMessage, 取fn同步拋出之訊息, 未拋錯回null
+function caughtMessage(fn) {
+    try {
+        fn()
+        return null
+    }
+    catch (err) {
+        return err.message
+    }
+}
+
+
 describe('unit-webcaller: src/webcaller.mjs', function() {
 
     let keep = {}
+    let urls = null //本案所建立與撤銷之Blob網址
 
     before(function() {
         keep = { window: globalThis.window, Worker: globalThis.Worker }
@@ -61,7 +79,18 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
     beforeEach(function() {
         FakeWorker.instances = []
-        globalThis.window = { URL: { createObjectURL: () => 'blob:fake' } }
+        urls = { created: [], revoked: [] }
+        globalThis.window = {
+            URL: {
+                createObjectURL: () => {
+                    urls.created.push(`blob:fake${urls.created.length}`)
+                    return urls.created[urls.created.length - 1]
+                },
+                revokeObjectURL: (url) => {
+                    urls.revoked.push(url)
+                },
+            },
+        }
         globalThis.Worker = FakeWorker
     })
 
@@ -109,6 +138,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
                 blobs.push(blob)
                 return 'blob:code'
             },
+            revokeObjectURL: () => {},
         }
         globalThis.window = { URL }
         let { wk } = make()
@@ -150,7 +180,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
     it('設定含不可structured clone之值: 同步throw固定訊息, 已建立之Worker即終止', function() {
 
         //對應: README〈失敗訊息〉
-        for (let opt of [{ url: new URL('ws://x:1') }, { extra: { f: () => 'secret' } }]) {
+        for (let opt of [{ chunkBytes: Symbol('s') }, { extra: { f: () => 'secret' } }]) {
             assert.throws(() => make(opt), { message: 'invalid opt: must be serializable' })
         }
         assert.strict.deepEqual(FakeWorker.instances.map((wk) => wk.terminated), [1, 1])
@@ -172,9 +202,9 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
 
     })
 
-    it('讀取即拋錯之鍵: token、getToken拒絕; 其餘視為未給', function() {
+    it('讀取即拋錯之鍵: token、getToken、url拒絕; 其餘視為給了而無效(交由用戶端取預設); 每鍵只讀一次', function() {
 
-        //對應: dspec V11(每鍵讀一次, 讀取拋錯即無效; 安全鍵拒絕, 一般鍵取預設)
+        //對應: dspec V11(每鍵讀一次, 讀取拋錯即無效; 安全鍵與連線目標拒絕, 一般鍵取預設); README〈設定〉
         let boom = () => {
             throw new Error('boom')
         }
@@ -183,6 +213,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
             Object.defineProperty(opt, k, { enumerable: true, get: boom })
             assert.throws(() => make(opt), { message: `invalid opt.${k}: must be a readable value` })
         }
+        assert.throws(() => make(Object.defineProperty({}, 'url', { enumerable: true, get: boom })), { message: msgUrl })
         assert.strict.equal(FakeWorker.instances.length, 0)
 
         let reads = 0
@@ -196,7 +227,7 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
             },
         })
         let { wk } = make(opt)
-        assert.strict.deepEqual(wk.posted[0].input, { url: 'ws://x:1', chunkBytes: 16384 })
+        assert.strict.deepEqual(wk.posted[0].input, { url: 'ws://x:1', timeout: {}, chunkBytes: 16384 })
         assert.strict.equal(reads, 1)
 
     })
@@ -614,6 +645,536 @@ describe('unit-webcaller: src/webcaller.mjs', function() {
             ['serverPush', { a: 1 }, { mode: 'deliver' }],
         ])
         assert.strict.equal(Object.isFrozen(log[4][2]), true)
+
+    })
+
+    describe('Blob網址之撤銷', function() {
+
+        it('建立Worker後即撤銷: 連續建立與終止200次, 建立與撤銷之網址逐一相同', function() {
+
+            //對應: rulebook R12
+            for (let i = 0; i < 200; i++) {
+                let { wo } = make()
+                assert.strict.equal(urls.revoked.length, i + 1) //不待terminate
+                wo.terminate()
+            }
+            assert.strict.equal(urls.created.length, 200)
+            assert.strict.deepEqual(urls.revoked, urls.created)
+
+        })
+
+        it('建構Worker拋錯: 已建立之網址亦撤銷', function() {
+            globalThis.Worker = class {
+                constructor() {
+                    throw new Error('native text')
+                }
+            }
+            assert.throws(() => make(), { message: 'can not create web worker' })
+            assert.strict.equal(urls.created.length, 1)
+            assert.strict.deepEqual(urls.revoked, urls.created)
+        })
+
+        it('以BlobBuilder建立者(舊瀏覽器): 成功與建構拋錯皆撤銷', function() {
+            let built = {} //getBlob所回之物件
+            let given = []
+            let create = globalThis.window.URL.createObjectURL
+            globalThis.window.URL.createObjectURL = (b) => {
+                given.push(b)
+                return create(b)
+            }
+            globalThis.window.BlobBuilder = class {
+                append() {}
+
+                getBlob() {
+                    return built
+                }
+            }
+            make()
+            assert.strict.equal(given.length, 1)
+            assert.ok(given[0] === built, '網址須由BlobBuilder所建之Blob產生')
+            assert.strict.deepEqual(urls.revoked, ['blob:fake0'])
+
+            globalThis.Worker = class {
+                constructor() {
+                    throw new Error('native text')
+                }
+            }
+            assert.throws(() => make(), { message: 'can not create web worker' })
+            assert.strict.deepEqual(urls.created, ['blob:fake0', 'blob:fake1', 'blob:fake2']) //BlobBuilder與Blob各一
+            assert.strict.deepEqual(urls.revoked, urls.created)
+        })
+
+        it('撤銷本身拋錯: 不影響已建立之Worker, 不另建一個', function() {
+            globalThis.window.URL.revokeObjectURL = () => {
+                throw new Error('native text')
+            }
+            let { wo } = make()
+            assert.strict.equal(typeof wo.execute, 'function')
+            assert.strict.equal(FakeWorker.instances.length, 1)
+        })
+
+    })
+
+    describe('設定之讀取與檢查', function() {
+
+        //workerInput, 內嵌用戶端實際收到之設定: 送出之init經src/webworker.mjs去除token、改給getToken
+        function workerInput(posted) {
+            let o = { ...posted.input }
+            delete o.token
+            o.getToken = () => ''
+            return o
+        }
+
+        //parsed, WConverwsClient.parseOpt之結果(函數以其有無表示); 拋錯者為訊息
+        function parsed(opt) {
+            try {
+                let r = WConverwsClient.parseOpt(opt)
+                return { r: { ...r, getToken: 'fun', onTrace: r.onTrace === null, funLog: r.funLog === null } }
+            }
+            catch (err) {
+                return { message: err.message }
+            }
+        }
+
+        let boom = () => {
+            throw new Error('boom')
+        }
+
+        it('url: 有效與無效之輸入逐一與WConverwsClient.parseOpt相同; 無效者同步拋錯且不建立Worker', function() {
+
+            //對應: README〈設定〉「url給了而無效即同步拋錯, 規則與訊息同w-conver-ws」
+            let valids = [undefined, null, 'ws://localhost:8080', 'wss://example.com', 'WS://EXAMPLE.com/a?b=1', 'ws://127.0.0.1:1/', 'ws://[::1]:8080/p', 'wss://u:p@example.com/x', ' ws://example.com ', 'ws:example.com', 'ws://例子.測試/路徑']
+            let invalids = [
+                '', ' ', 'localhost:8080', '//example.com', '/ws', 'example.com', 'http://example.com', 'https://example.com', 'ftp://example.com', 'file:///a',
+                'ws://', 'wss://', 'ws://a b', 'ws://example.com:99999', 'ws://example.com#', 'ws://example.com/#f', 'ws://[::1', 'javascript:1', 'blob:ws://x',
+                0, 1, NaN, true, false, {}, [], ['ws://example.com'], new URL('ws://example.com'), Object('ws://example.com'), () => 'ws://example.com', Symbol('ws://example.com'), 10n,
+            ]
+            assert.strict.equal(invalids.length >= 20, true)
+            for (let url of valids) {
+                assert.strict.equal(parsed({ url }).message, undefined, String(url)) //前提: 上游視為有效
+                let { wk } = make({ url })
+                assert.strict.equal(wk.posted[0].input.url, url)
+                assert.strict.deepEqual(parsed(workerInput(wk.posted[0])), parsed({ url }))
+            }
+            let n = FakeWorker.instances.length
+            for (let url of invalids) {
+                assert.strict.equal(parsed({ url }).message, msgUrl, String(url)) //前提: 上游視為無效
+                assert.strict.equal(caughtMessage(() => make({ url })), msgUrl, String(url))
+            }
+            assert.strict.equal(FakeWorker.instances.length, n)
+
+        })
+
+        it('其餘各鍵: 每鍵給有效值、無效值、函數與讀取拋錯者, Worker內用戶端所得之結果與直接給WConverwsClient.parseOpt相同', function() {
+
+            //對應: README〈設定〉「其餘鍵由w-conver-ws之用戶端判定」
+            let keys = ['chunkBytes', 'maxMessageBytes', 'maxPendingPerConn', 'maxPendingBytesPerConn', 'window', 'ackTimeoutMs', 'partialTtlMs', 'timeout', 'tokenType', 'logDetail', 'debug', 'reconnection', 'reconnectionAttempts', 'reconnectionDelay', 'reconnectionDelayMax', 'randomizationFactor', 'strSplitLength', 'maxPending', 'maxPayload', 'notDeclared']
+            let values = [undefined, null, 0, 1, 0.25, 2, -1, 16384, '16384', 200000000, NaN, Infinity, '', ' ', 'x', 'Basic', true, false, {}, [], [1], () => 1, async () => 1]
+            let warn = console.warn
+            console.warn = () => {} //debug為true者之警告不屬本案
+            let n = 0
+            let rejected = 0
+            try {
+                for (let k of keys) {
+                    for (let v of values) {
+                        let want = parsed({ [k]: v })
+                        assert.strict.deepEqual(parsed(workerInput(make({ [k]: v }).wk.posted[0])), want, `${k}: ${String(v)}`)
+                        n += 1
+                        rejected += want.message === undefined ? 0 : 1
+                    }
+                    let bad = () => Object.defineProperty({}, k, { enumerable: true, get: boom })
+                    assert.strict.deepEqual(parsed(workerInput(make(bad()).wk.posted[0])), parsed(bad()), `${k}: unreadable`)
+                }
+            }
+            finally {
+                console.warn = warn
+            }
+            assert.strict.equal(n, keys.length * values.length)
+            assert.strict.equal(rejected, 3 * (values.length - 2)) //前提: 已移除之3鍵給了值即拒, 其餘鍵不拒
+
+        })
+
+        it('只讀自有屬性且含不可列舉者: 不可列舉之token、url照用, 繼承之鍵不讀', function() {
+
+            //對應: dspec V4; README〈設定〉
+            let opt = {}
+            Object.defineProperty(opt, 'token', { value: 'T-hidden', enumerable: false })
+            Object.defineProperty(opt, 'url', { value: 'ws://x:1', enumerable: false })
+            Object.defineProperty(opt, 'chunkBytes', { value: 16384, enumerable: false })
+            assert.strict.deepEqual(make(opt).wk.posted[0].input, { token: 'T-hidden', url: 'ws://x:1', chunkBytes: 16384 })
+
+            assert.throws(() => make(Object.defineProperty({}, 'token', { value: 1, enumerable: false })), { message: 'invalid opt.token: must be a string' })
+            assert.throws(() => make(Object.defineProperty({}, 'url', { value: 'x', enumerable: false })), { message: msgUrl })
+            assert.throws(() => make(Object.defineProperty({}, 'getToken', { value: () => 'x', enumerable: false })), { message: 'invalid opt.getToken: must not be given, use opt.token and setToken()' })
+
+            //無原型之物件亦為一般物件
+            assert.strict.deepEqual(make(Object.assign(Object.create(null), { token: 'T' })).wk.posted[0].input, { token: 'T' })
+
+        })
+
+        it('鍵無法列舉或本身不可讀(Proxy之陷阱拋錯、已撤銷之Proxy): 同步拋固定訊息, 不外洩原訊息, 不建立Worker', function() {
+
+            //對應: README〈失敗訊息〉; 本套件須轉交全部之鍵, 列舉不出即無法得知給了哪些
+            let revoked = Proxy.revocable({}, {})
+            revoked.revoke()
+            for (let opt of [new Proxy({ token: 'T' }, { ownKeys: boom }), new Proxy({ token: 'T' }, { getPrototypeOf: boom }), revoked.proxy]) {
+                assert.strict.equal(caughtMessage(() => make(opt)), 'invalid opt: must be a readable object')
+            }
+            assert.strict.equal(FakeWorker.instances.length, 0)
+
+        })
+
+        it('onTrace、funLog為函數者不轉送; 其餘鍵給了函數者以無效值轉送, 不當成未給', function() {
+
+            //對應: README〈設定〉; rulebook R8
+            let f = () => {}
+            assert.strict.deepEqual(make({ onTrace: f, funLog: f, timeout: f, notDeclared: f }).wk.posted[0].input, { timeout: {}, notDeclared: {} })
+            assert.strict.deepEqual(make({ onTrace: 'x', funLog: 1 }).wk.posted[0].input, { onTrace: 'x', funLog: 1 })
+
+        })
+
+    })
+
+    describe('監聽者與進度回呼之隔離', function() {
+
+        let logs = []
+        let funLog = (label, safe, detail) => logs.push({ label, safe, detail })
+        let rejections = []
+        let onRejection = (err) => rejections.push(err)
+
+        beforeEach(function() {
+            logs = []
+            rejections = []
+            process.on('unhandledRejection', onRejection)
+        })
+
+        afterEach(function() {
+            process.off('unhandledRejection', onRejection)
+        })
+
+        it('監聽者同步拋錯或回傳之Promise被拒: 其餘監聽者照常, 各發一次error「listener threw」, 不外拋', async function() {
+
+            //對應: README〈事件〉(同w-conver-ws用戶端)
+            let { wo, wk } = make({ funLog })
+            let ran = []
+            let errs = []
+            wo.on('connClose', () => {
+                ran.push('a')
+                throw new Error('boom')
+            })
+            wo.on('connClose', async () => {
+                ran.push('b')
+                throw new Error('later')
+            })
+            wo.on('connClose', (reason) => ran.push(reason))
+            wo.on('error', (m) => errs.push(m))
+            assert.doesNotThrow(() => wk.reply({ _id: 'system', func: 'connClose', args: ['disconnected'] }))
+            assert.strict.deepEqual(ran, ['a', 'b', 'disconnected'])
+            await tick()
+            assert.strict.deepEqual(errs, ['listener threw', 'listener threw'])
+            assert.strict.deepEqual(logs.map((r) => [r.label, r.safe]), [['listener threw', { code: 'connClose' }], ['listener threw', { code: 'connClose' }]])
+            assert.strict.deepEqual(rejections, [])
+
+        })
+
+        it('error事件之監聽者拋錯: 其餘error監聽者照常, 不再發error事件', async function() {
+            let { wo, wk } = make({ funLog })
+            let errs = []
+            wo.on('error', () => {
+                throw new Error('boom')
+            })
+            wo.on('error', async () => {
+                throw new Error('later')
+            })
+            wo.on('error', (m) => errs.push(m))
+            assert.doesNotThrow(() => wk.reply({ _id: 'system', func: 'error', args: ['disconnected'] }))
+            await tick()
+            assert.strict.deepEqual(errs, ['disconnected'])
+            assert.strict.deepEqual(logs, [])
+            assert.strict.deepEqual(rejections, [])
+        })
+
+        it('Worker載入失敗與signal無效之error事件: 監聽者拋錯不外拋, 其餘監聽者照常', async function() {
+            let { wo, wk } = make({ funLog })
+            let errs = []
+            wo.on('error', () => {
+                throw new Error('boom')
+            })
+            wo.on('error', (m) => errs.push(m))
+            let uncaught = []
+            let onUncaught = (err) => uncaught.push(err)
+            let before = process.listeners('uncaughtException')
+            process.removeAllListeners('uncaughtException')
+            process.on('uncaughtException', onUncaught)
+            try {
+                assert.strict.deepEqual(await state(wo.push(1, null, { signal: {} })), { s: 'rejected', v: 'invalid opt.signal: must be an AbortSignal' })
+                await tick()
+            }
+            finally {
+                process.off('uncaughtException', onUncaught)
+                before.forEach((fn) => process.on('uncaughtException', fn))
+            }
+            assert.strict.deepEqual(uncaught, [])
+            assert.doesNotThrow(() => wk.onerror({ type: 'error' }))
+            assert.strict.deepEqual(errs, ['invalid opt.signal: must be an AbortSignal', 'can not create web worker'])
+        })
+
+        it('進度回呼拋錯或回傳之Promise被拒: 每次呼叫只記一次診斷, 不發error事件, 照常落定', async function() {
+
+            //對應: README〈函數〉(同w-conver-ws用戶端)
+            for (let cb of [
+                () => {
+                    throw new Error('cb boom')
+                },
+                async () => {
+                    throw new Error('cb boom')
+                },
+            ]) {
+                logs = []
+                let { wo, wk, posted } = make({ funLog })
+                let errs = []
+                wo.on('error', (m) => errs.push(m))
+                let p = wo.execute('f', 1, cb)
+                let _id = posted()[0]._id
+                assert.doesNotThrow(() => wk.reply({ _id, kind: 'progress', value: { prog: 1 } }))
+                assert.doesNotThrow(() => wk.reply({ _id, kind: 'progress', value: { prog: 2 } }))
+                await tick()
+                wk.reply({ _id, kind: 'resolve', value: 7 })
+                assert.strict.deepEqual(await state(p), { s: 'resolved', v: 7 })
+                assert.strict.deepEqual(logs.map((r) => [r.label, r.safe]), [['cbProgress threw', undefined]])
+                assert.match(String(logs[0].detail.message), /cb boom/)
+                assert.strict.deepEqual(errs, [])
+                assert.strict.deepEqual(rejections, [])
+            }
+
+        })
+
+        it('進度回呼正常返回(不論回傳何值): 不記診斷', async function() {
+
+            //對應: README〈函數〉「回呼拋錯(或回傳之Promise被拒)…只記一次診斷」
+            for (let v of [undefined, null, 0, 1, 'x', {}, { then: 1 }, Promise.resolve(1)]) {
+                logs = []
+                let { wo, wk, posted } = make({ funLog })
+                let progs = []
+                let p = wo.execute('f', 1, (m) => {
+                    progs.push(m)
+                    return v
+                })
+                let _id = posted()[0]._id
+                wk.reply({ _id, kind: 'progress', value: { prog: 1 } })
+                await tick()
+                wk.reply({ _id, kind: 'resolve', value: 7 })
+                assert.strict.deepEqual(await state(p), { s: 'resolved', v: 7 })
+                assert.strict.deepEqual(progs, [{ prog: 1 }])
+                assert.strict.deepEqual(logs, [])
+            }
+
+        })
+
+        it('診斷之細節不含權杖: 目前之權杖, 以及呼叫當時之權杖', async function() {
+
+            //對應: README〈事件〉「診斷輸出不含權杖」
+            let { wo, wk, posted } = make({ token: 'tok-OLD-123456', funLog })
+            wo.on('connOpen', () => {
+                throw new Error('listener saw tok-NEW-654321')
+            })
+            wo.execute('f', 1, () => {
+                throw new Error('cb saw tok-OLD-123456 and tok-NEW-654321')
+            })
+            wo.setToken('tok-NEW-654321')
+            wk.reply({ _id: posted()[0]._id, kind: 'progress', value: { prog: 1 } })
+            wk.reply({ _id: 'system', func: 'connOpen', args: [] })
+            assert.strict.deepEqual(logs.map((r) => r.label), ['cbProgress threw', 'listener threw'])
+            assert.match(logs[0].detail.message, /cb saw/)
+            assert.match(logs[1].detail.message, /listener saw/)
+            for (let r of logs) {
+                assert.strict.equal(/tok-(OLD|NEW)/.test(`${r.label}${JSON.stringify(r.safe)}${r.detail.message}${r.detail.stack}`), false)
+            }
+
+        })
+
+        it('未給funLog: 診斷寫console, 預設只有固定詞彙與安全摘要; logDetail為true者輸出細節', function() {
+            for (let [logDetail, hasDetail] of [[undefined, false], [true, true]]) {
+                let out = []
+                let warns = []
+                let keepError = console.error
+                let keepWarn = console.warn
+                console.error = (...args) => out.push(args)
+                console.warn = (...args) => warns.push(args)
+                try {
+                    let { wo, wk, posted } = make({ logDetail })
+                    let boom = () => {
+                        throw new Error('detail text')
+                    }
+                    wo.on('connOpen', boom)
+                    wk.reply({ _id: 'system', func: 'connOpen', args: [] })
+                    wo.execute('f', 1, boom)
+                    wk.reply({ _id: posted()[0]._id, kind: 'progress', value: { prog: 1 } })
+                }
+                finally {
+                    console.error = keepError
+                    console.warn = keepWarn
+                }
+
+                //監聽者之失敗為error等級, 進度回呼者為warn等級(同w-conver-ws用戶端)
+                for (let [rows, label] of [[out, 'listener threw'], [warns, 'cbProgress threw']]) {
+                    assert.strict.equal(rows.length, 1, label)
+                    assert.strict.equal(rows[0][0], label)
+                    assert.strict.equal(rows[0].slice(1).some((v) => /detail text/.test(String(v && v.message))), hasDetail, label)
+                }
+            }
+        })
+
+    })
+
+    describe('送出時執行使用端之取值器', function() {
+
+        //inputOf, 序列化時同步執行fn之輸入(同瀏覽器之postMessage)
+        let inputOf = (fn) => Object.defineProperty({}, 'x', {
+            enumerable: true,
+            get() {
+                fn()
+                return 1
+            },
+        })
+
+        it('取值器內terminate(): 該呼叫以closed失敗, execute與push皆然, 之後中止signal不送訊息亦不拋錯', async function() {
+
+            //對應: README〈函數〉terminate「全部未落定之呼叫以closed失敗」
+            for (let kind of ['execute', 'push']) {
+                let { wo, wk, posted } = make()
+                let ac = new AbortController()
+                let input = inputOf(() => wo.terminate())
+                let p = kind === 'execute' ? wo.execute('f', input, null, { signal: ac.signal }) : wo.push(input, null, { signal: ac.signal })
+                assert.strict.deepEqual(await state(p), { s: 'rejected', v: 'closed' })
+                assert.strict.equal(wk.terminated, 1)
+                let n = posted().length
+                assert.doesNotThrow(() => ac.abort())
+                assert.strict.equal(posted().length, n)
+            }
+
+        })
+
+        it('取值器內abort(): 立即以signal.reason失敗, 並於該呼叫送出之後轉知Worker取消一次', async function() {
+
+            //對應: README〈取消〉; 取消須在呼叫之後送出, Worker才認得該呼叫
+            let { wo, wk, posted } = make()
+            let ac = new AbortController()
+            let p = wo.execute('f', inputOf(() => ac.abort('why')), null, { signal: ac.signal })
+            assert.strict.deepEqual(await state(p), { s: 'rejected', v: 'why' })
+            let [m, ...rest] = posted()
+            assert.strict.equal(m.type, 'execute')
+            assert.strict.deepEqual(rest, [{ _id: m._id, type: 'abort' }])
+            assert.doesNotThrow(() => wk.reply({ _id: m._id, kind: 'resolve', value: 1 }))
+        })
+
+        it('取值器內先abort()再terminate(): 以先發生之原因失敗, 終止後不再送訊息', async function() {
+            let { wo, posted } = make()
+            let ac = new AbortController()
+            let p = wo.execute('f', inputOf(() => {
+                ac.abort('why')
+                wo.terminate()
+            }), null, { signal: ac.signal })
+            assert.strict.deepEqual(await state(p), { s: 'rejected', v: 'why' })
+            assert.strict.deepEqual(posted().map((m) => m.type).filter((t) => t === 'abort'), [])
+        })
+
+        it('取值器內abort()後序列化失敗: 以signal.reason失敗, 未送出者不送取消', async function() {
+            let { wo, posted } = make()
+            let ac = new AbortController()
+            let input = Object.assign(inputOf(() => ac.abort('why')), { fn: () => {} })
+            assert.strict.deepEqual(await state(wo.execute('f', input, null, { signal: ac.signal })), { s: 'rejected', v: 'why' })
+            assert.strict.deepEqual(posted(), [])
+        })
+
+        it('取值器內再次execute()與setToken(): 內外兩呼叫各自落定, 訊息依發生順序送出', async function() {
+            let { wo, wk, posted } = make()
+            let inner = null
+            let outer = wo.execute('outer', inputOf(() => {
+                inner = wo.execute('inner', 1)
+                wo.setToken('T2')
+            }))
+            assert.strict.deepEqual(posted().map((m) => m.func || m.type), ['inner', 'setToken', 'outer'])
+            let states = [state(inner), state(outer)]
+            wk.reply({ _id: posted()[2]._id, kind: 'resolve', value: 'o' })
+            wk.reply({ _id: posted()[0]._id, kind: 'resolve', value: 'i' })
+            assert.strict.deepEqual(await Promise.all(states), [{ s: 'resolved', v: 'i' }, { s: 'resolved', v: 'o' }])
+        })
+
+        it('序列化失敗: 撤銷登記與signal之監聽, 之後中止不送訊息', async function() {
+            let { wo, posted } = make()
+            let ac = new AbortController()
+            let p = wo.execute('f', { fn: () => {} }, null, { signal: ac.signal })
+            assert.strict.deepEqual(await state(p), { s: 'rejected', v: 'invalid input: must be serializable' })
+            ac.abort()
+            assert.strict.deepEqual(posted(), [])
+        })
+
+        it('讀取signal、mode時terminate(): 以closed失敗, 不送出、不發事件', async function() {
+            for (let k of ['signal', 'mode']) {
+                for (let v of [undefined, {}, AbortSignal.abort('why')]) {
+                    let { wo, posted } = make()
+                    let errs = []
+                    wo.on('error', (m) => errs.push(m))
+                    let ropt = Object.defineProperty({}, k, {
+                        get() {
+                            wo.terminate()
+                            return v
+                        },
+                    })
+                    assert.strict.deepEqual(await state(wo.push(1, null, ropt)), { s: 'rejected', v: 'closed' })
+                    assert.strict.deepEqual(posted(), [])
+                    assert.strict.deepEqual(errs, [])
+                }
+            }
+        })
+
+    })
+
+    it('terminate之後: 引數無效、signal無效或已中止者亦以closed失敗, 不讀引數、不發事件', async function() {
+
+        //對應: README〈函數〉terminate(與w-conver-ws用戶端close()之差異)
+        let { wo } = make()
+        let errs = []
+        wo.on('error', (m) => errs.push(m))
+        wo.terminate()
+        let reads = 0
+        let ropt = {
+            get signal() {
+                reads += 1
+                return {}
+            },
+            get mode() {
+                reads += 1
+                return 'broadcast'
+            },
+        }
+        for (let call of [
+            () => wo.execute('', 1),
+            () => wo.execute(1, 1),
+            () => wo.execute('f', 1, null, { signal: AbortSignal.abort('why') }),
+            () => wo.execute('f', 1, null, { signal: {} }),
+            () => wo.push(1, null, { signal: AbortSignal.abort('why') }),
+            () => wo.push(1, null, ropt),
+        ]) {
+            assert.strict.deepEqual(await state(call()), { s: 'rejected', v: 'closed' })
+        }
+        assert.strict.equal(reads, 0)
+        assert.strict.deepEqual(errs, [])
+
+    })
+
+    it('signal無效後隨即terminate(): 已排定之error事件不再發', async function() {
+
+        //對應: README〈函數〉terminate「其後不再發事件」
+        let { wo } = make()
+        let errs = []
+        wo.on('error', (m) => errs.push(m))
+        let p = wo.execute('f', 1, null, { signal: {} })
+        wo.terminate()
+        assert.strict.deepEqual(await state(p), { s: 'rejected', v: 'invalid opt.signal: must be an AbortSignal' })
+        await tick()
+        assert.strict.deepEqual(errs, [])
 
     })
 

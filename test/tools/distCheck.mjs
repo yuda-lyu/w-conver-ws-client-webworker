@@ -3,8 +3,10 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 
 
-//assertDistUpToDate, 讀dist之測試於開跑前確認版控內之建置產物(dist與srcTemp之合併碼)等於由現行src重產者, 不符即拋錯並指出建置指令
-//做法: 於test/_tmp/distCheck-<name>以同一組建置腳本自現行src重產(不寫入版控內之檔), 比對內容; 不依修改時間(git取出之檔時間不可靠)
+//buildFromSrc, 讀建置產物之測試於開跑前以同一組建置腳本自現行src於test/_tmp/distCheck-<name>重產(不寫入版控內之檔)
+//1. srcTemp之合併碼(內嵌碼)與重產者不符即拋錯並指出建置指令
+//2. 回傳重產之dist內容供測試使用, 故受測者恆為現行src; 版控內之dist由發布之建置列重建, 是否相符以distStale回報(不拋錯), 另由unit-mergeWorker之專案回報
+//比對內容而不依修改時間(git取出之檔時間不可靠)
 //比對時去除CR: core.autocrlf下取出之檔為CRLF, 重產者為LF
 
 
@@ -24,8 +26,8 @@ let scripts = [
 let outputs = [
     'srcTemp/WConverwsClient_WebworkerMerge.mjs',
     'srcTemp/WConverwsClient_WebworkerMerge.b64',
-    'dist/w-converws-client-webworker.umd.js',
 ]
+let fnDist = 'dist/w-converws-client-webworker.umd.js'
 
 
 function readText(fp) {
@@ -33,7 +35,7 @@ function readText(fp) {
 }
 
 
-function assertDistUpToDate(name) {
+function buildFromSrc(name) {
     let fdParent = path.resolve('test/_tmp')
     let fd = path.join(fdParent, `distCheck-${name}`)
     try {
@@ -56,8 +58,11 @@ function assertDistUpToDate(name) {
         //compare
         let differs = outputs.filter((rel) => readText(path.resolve(rel)) !== readText(path.join(fd, rel)))
         if (differs.length > 0) {
-            throw new Error(`建置產物與現行src不符(或缺檔): ${differs.join(', ')}; 請先建置再測試: ${scripts.map((s) => `node ${s}`).join(' && ')}`)
+            throw new Error(`內嵌碼與現行src不符(或缺檔): ${differs.join(', ')}; 請先建置再測試: ${scripts.map((s) => `node ${s}`).join(' && ')}`)
         }
+
+        let dist = readText(path.join(fd, fnDist))
+        return { dist, distStale: readText(path.resolve(fnDist)) !== dist }
 
     }
     finally {
@@ -72,4 +77,4 @@ function assertDistUpToDate(name) {
 }
 
 
-export default assertDistUpToDate
+export default buildFromSrc

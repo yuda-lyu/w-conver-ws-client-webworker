@@ -4,15 +4,16 @@
 
 ## 版本與相依
 
-- `package.json` 版本 1.0.112(本輪改動未改版、未發布、未提交;版本與發布由使用者處理)。
-- `w-conver-ws` 1.0.118(協定 2,核心為 `w-conver-core` 1.0.2)、`wsemi` 1.9.115;測試用瀏覽器經 `w-playwright`(devDependency)。
-- 本版介面與事件名與舊版不相容,升版說明見 README〈Upgrade Notes〉。
+- `package.json` 版本 1.0.123;現行 `src/` 之行為晚於 1.0.123,差異見 README〈晚於1.0.123之版本〉(版本與發布由使用者處理)。
+- `w-conver-ws` 1.0.131(協定 2,核心為 `w-conver-core` 1.0.15)、`wsemi` 1.9.132;測試用瀏覽器經 `w-playwright`(devDependency)。
+- `srcTemp/` 之合併碼由上列版本建出;`dist/` 由發布列重建,兩者是否同步見 R11。
+- 自舊協定升級之說明見 README〈Upgrade Notes〉。
 
 ## 功能現況
 
 | 功能 | 檔案 | 規則帳本 | 測試檔 | 狀態 |
 |---|---|---|---|---|
-| 呼叫端:事件、`execute`、`push`、`setToken`、`terminate`、取消、Worker 建立與載入失敗之拋錯及事件 | `src/webcaller.mjs` | R6–R10 | `test/unit-webcaller.test.mjs`、`test/api-browser.test.mjs` | 可用 |
+| 呼叫端:設定之讀取與檢查、事件、`execute`、`push`、`setToken`、`terminate`、取消、Worker 建立與載入失敗之拋錯及事件、Blob 網址撤銷、監聽者與進度回呼隔離、取值器內重入 | `src/webcaller.mjs` | R6–R10、R12–R14 | `test/unit-webcaller.test.mjs`、`test/api-browser.test.mjs` | 可用 |
 | Worker 端:轉接 `WConverwsClient` | `src/webworker.mjs` | R2、R6–R9 | `test/unit-webworker.test.mjs`、`test/unit-mergeWorker.test.mjs` | 可用 |
 | 合併 worker 建置(promise polyfill + iife + worker 壓縮碼) | `toolg/gMergeWorker.mjs` | R1–R4 | `test/unit-mergeWorker.test.mjs` | 可用 |
 | 合併 b64 置換進呼叫端 | `toolg/gMergeCaller.mjs` | R5 | 同上 | 可用 |
@@ -31,8 +32,15 @@
 - 非瀏覽器環境(無 `window`)建構時拋原生 `ReferenceError`,不在「瀏覽器建不出 Worker」之固定訊息範圍。
 - 瀏覽器實測僅 Chromium(headless shell)。
 - 本版合併碼之 iife 段含 ES2018 語法,不支援 IE11。
+- `test/all.test.mjs` 為恆真之佔位檔,不構成覆蓋;計算案數時須扣除 1。
+- 版控內之 `dist/` 與現行 `src/` 不符時,`unit-mergeWorker` 之「版控內之 dist 等於由現行 src 重產者」案列為 pending(R11);發布前重建 `dist/` 後須為通過。
+- Worker 內用戶端之診斷(設定警告、連線被拒之原因等)由 Worker 直接輸出於瀏覽器之 console(`opt.logDetail` 有效),`opt.funLog` 收不到。跨套件之診斷規格要求 worker 內不直接輸出、傳回主執行緒之出口,尚未做(須於 `src/webworker.mjs` 給用戶端 `funLog` 並以訊息轉送)。
 
 ## 最近一次驗證
 
-- 2026-12-27,1.0.121 之後,wsemi 1.9.128、w-conver-ws 1.0.128:`npm test` 83 案全過(建構時之識別碼先於建立 Worker 產生):`test/all.test.mjs`、`test/unit-webcaller.test.mjs`、`test/unit-webworker.test.mjs`、`test/unit-mergeWorker.test.mjs`、`test/api-browser.test.mjs`。
-- 讀 `dist/` 之測試(`unit-mergeWorker`、`api-browser`)開跑前以 `test/tools/distCheck.mjs` 確認建置產物與現行 `src/` 一致(R11);不一致時失敗並指出建置指令,須先建置。
+### ww1786(2026-12-30)
+
+- 晚於 1.0.123,wsemi 1.9.132、w-conver-ws 1.0.131:`npm test` 共 115 案,114 通過、1 pending(R11 之 `dist` 案)、0 失敗。
+- 測試檔:`all`、`unit-webcaller`、`unit-webworker`、`unit-mergeWorker`、`api-browser`(真 Chromium,無頭)。
+- 變異檢查(`src/webcaller.mjs` 改動之列,測試檔 `unit-webcaller`、`unit-webworker`):217 個變異殺掉 211 個,存活 6 個皆等價。
+- 建置產物之測試以現行 `src/` 重產之 `dist` 為對象(R11)。

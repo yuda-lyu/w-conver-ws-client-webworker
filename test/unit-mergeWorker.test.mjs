@@ -7,12 +7,13 @@ import { spawnSync } from 'child_process'
 import { Worker } from 'worker_threads'
 import { EventEmitter } from 'events'
 import b642str from 'wsemi/src/b642str.mjs'
+import WConverwsClient from 'w-conver-ws/src/WConverwsClient.mjs'
 import startServer from './tools/wsServer.mjs'
-import assertDistUpToDate from './tools/distCheck.mjs'
+import buildFromSrc from './tools/distCheck.mjs'
 
 
 //本檔驗證「合併後worker程式碼」(promise polyfill + WConverwsClient iife + src/webworker.mjs 壓縮碼, 由toolg/gMergeWorker.mjs產製)
-//1. 已提交產物(srcTemp/WConverwsClient_WebworkerMerge.mjs/.b64與dist內嵌之b64)
+//1. 已提交產物(srcTemp/WConverwsClient_WebworkerMerge.mjs/.b64), 與由現行src重產之dist所內嵌之b64
 //2. 現場執行toolg/gMergeWorker.mjs於暫存資料夾所得產物(確保建置腳本於當前工具鏈安裝下仍可執行且產物可用)
 //兩者皆須: 可解析(clearCode刪換行後仍合法)、以Web Worker語意載入後能對真實w-conver-ws伺服器完成往返
 //
@@ -24,7 +25,6 @@ let fdTmp = path.resolve('test/_tmp/mergeWorker') //測試臨時檔, 測完於af
 let fpBuildScript = path.resolve('toolg/gMergeWorker.mjs')
 let fnMerge = 'srcTemp/WConverwsClient_WebworkerMerge.mjs'
 let fnB64 = 'srcTemp/WConverwsClient_WebworkerMerge.b64'
-let fnDist = 'dist/w-converws-client-webworker.umd.js'
 let timeoutWait = 30000 //等待單一事件之防懸置上限
 
 
@@ -368,6 +368,31 @@ function suite(title, getPaths) {
 
         })
 
+        it('內嵌之用戶端與已安裝之w-conver-ws同一版: 對無效之url以相同訊息拒絕, 不改連預設網址', async function() {
+
+            //對應: sgud/rule/rulebook.md R5(內嵌碼由已安裝之w-conver-ws建出)
+            let want = null
+            try {
+                WConverwsClient.parseOpt({ url: 'not-a-ws-url' })
+            }
+            catch (err) {
+                want = err.message
+            }
+            assert.match(String(want), /^invalid opt\.url: /)
+
+            let wk2 = new Worker(codePrelude + '\n' + code, { eval: true })
+            let inbox2 = createInbox(wk2, 'client(invalid url)')
+            try {
+                wk2.postMessage({ _id: 'iu1', type: 'init', input: { url: 'not-a-ws-url' } })
+                let m = await inbox2.wait((m) => m._id === 'system', 'system error(invalid url)')
+                assert.strict.deepEqual(m, { _id: 'system', func: 'error', args: [want] })
+            }
+            finally {
+                await wk2.terminate()
+            }
+
+        })
+
     })
 
 }
@@ -375,10 +400,11 @@ function suite(title, getPaths) {
 
 describe('unit-mergeWorker', function() {
 
-    //本檔讀dist與srcTemp之建置產物, 與現行src不符者不得據以驗證
+    //本檔讀srcTemp之建置產物, 與現行src不符者不得據以驗證(拋錯); dist取由現行src重產者
+    let built = null
     before(function() {
         this.timeout(180000)
-        assertDistUpToDate('mergeWorker')
+        built = buildFromSrc('mergeWorker')
     })
 
     after(function() {
@@ -422,11 +448,20 @@ describe('unit-mergeWorker', function() {
 
     describe('dist內嵌', function() {
 
+        it('版控內之dist等於由現行src重產者(不等者須於發布前依script.txt重建, 列為pending)', function() {
+
+            //對應: sgud/rule/rulebook.md R11
+            if (built.distStale) {
+                this.skip()
+            }
+
+        })
+
         it('dist/umd載入後new出之物件所建立之Worker，其程式碼等於srcTemp合併碼, 介面為新版', function() {
 
             //對應: src/webcaller.mjs(以b642str還原codeB64, 經Blob與URL.createObjectURL建立Worker), toolg/gMergeCaller.mjs(把b64置換進webcaller.mjs), toolg/gDistRollupWorker.mjs(打包為dist)
             //以vm沙箱模擬瀏覽器(Blob、Worker、URL.createObjectURL以假物件擷取傳入之程式碼), 不啟動真實Worker
-            let dist = fs.readFileSync(path.resolve(fnDist), 'utf8')
+            let dist = built.dist
             let merge = fs.readFileSync(path.resolve(fnMerge), 'utf8')
 
             let blobs = []
@@ -453,11 +488,13 @@ describe('unit-mergeWorker', function() {
                 crypto: globalThis.crypto, //訊息識別碼之亂數來源, 瀏覽器皆有
                 Blob: FakeBlob,
                 Worker: FakeWorker,
-                URL: {
-                    createObjectURL(b) {
+                URL: class extends URL {
+                    static createObjectURL(b) {
                         blobs.push(b)
                         return 'blob:fake'
-                    },
+                    }
+
+                    static revokeObjectURL() {}
                 },
             }
             sandbox.window = sandbox
