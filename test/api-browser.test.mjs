@@ -214,6 +214,54 @@ describe('api-browser: dist於真實瀏覽器(Web Worker)', function() {
 
     })
 
+    it('execute: 型別陣列、DataView、ArrayBuffer以原種類往返(直接、屬性值、陣列元素), 伺服器收到者亦為原種類', async function() {
+
+        //對應: README〈函數〉, 各種型別陣列、DataView、ArrayBuffer以原種類往返
+        let got = []
+        let srv = await serve({
+            onExecute: (func, input, pm) => {
+                got.push([input.direct, input.list[0]].map((v) => Object.prototype.toString.call(v)))
+                pm.resolve(input)
+            },
+        })
+        await make({ url: srv.url })
+        let r = await page.evaluate(async () => {
+            let make = {
+                Uint8Array: () => new Uint8Array([1, 255]),
+                Int8Array: () => new Int8Array([-128, 127]),
+                Uint8ClampedArray: () => new Uint8ClampedArray([0, 255]),
+                Uint16Array: () => new Uint16Array([1, 65535]),
+                Int16Array: () => new Int16Array([-32768, 5]),
+                Uint32Array: () => new Uint32Array([4294967295]),
+                Int32Array: () => new Int32Array([-2147483648]),
+                Float32Array: () => new Float32Array([0.5, -2]),
+                Float64Array: () => new Float64Array([0.1, NaN]),
+                BigInt64Array: () => new BigInt64Array([-5n]),
+                BigUint64Array: () => new BigUint64Array([18446744073709551615n]),
+                DataView: () => new DataView(new Uint8Array([7, 8, 9]).buffer),
+                ArrayBuffer: () => new Uint8Array([4, 5]).buffer,
+            }
+            let kind = (v) => Object.prototype.toString.call(v).slice(8, -1)
+            let bytes = (v) => Array.from(v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v.buffer, v.byteOffset, v.byteLength)).join(',')
+            let bad = []
+            for (let k of Object.keys(make)) {
+                let v = make[k]()
+                let b = await window.wo.execute('value', { direct: v, list: [make[k]()] })
+                for (let x of [b.direct, b.list[0]]) {
+                    if (kind(x) !== k || bytes(x) !== bytes(v)) {
+                        bad.push(`${k} -> ${kind(x)}`)
+                    }
+                }
+            }
+            return { n: Object.keys(make).length, bad }
+        })
+        assert.strict.deepEqual(r, { n: 13, bad: [] })
+        assert.strict.equal(got.length, 13)
+        assert.strict.deepEqual(got.filter(([a, b]) => a !== b || a === '[object Object]'), [])
+
+    })
+
+
     it('進度: 上傳與下載皆由0遞增至100, 進度0不被當成結果', async function() {
 
         //對應: README〈execute〉「進度為{ prog, p, m }」; 原缺陷: 進度0被當成完成而以undefined結束

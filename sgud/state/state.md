@@ -37,6 +37,11 @@
 
 ## 最近一次驗證
 
+### 內嵌用戶端更新為 w-conver-ws 1.0.133(2027-01-02)
+
+- 晚於 1.0.125,wsemi 1.9.137、w-conver-ws 1.0.133、w-conver-core 1.0.18;`dist` 已重建:`npm test` 125 案全數通過.
+- 新增之行為:資料內之型別陣列、`DataView` 以原種類往返;連不上而仍在重試時發一次 `error('can not connect')`.`w-conver-ws` 之 `opt.onTrace` 不支援(函數不能傳入 Web Worker),故觀察事件 `connect-failed` 取不到.
+
 ### Worker 內之診斷改由主執行緒輸出(2026-12-30)
 
 - 晚於 1.0.124,wsemi 1.9.132、w-conver-ws 1.0.131、w-conver-core 1.0.16:`npm test` 124 案全數通過(`dist` 已由現行 `src` 重建)。

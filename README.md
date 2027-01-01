@@ -159,7 +159,7 @@ wo.push('client web: push: hi', null, { mode: 'broadcast' })
 - 進度回呼`cbProgress`收到`{ prog, p, m }`:`prog`為0～100之整數,`p`為已傳位元組數,`m`為`'upload'`或`'download'`.回呼拋錯(或回傳之Promise被拒)不影響該呼叫,每次呼叫只記一次診斷,不發`error`事件.
 - `terminate()`之後,`execute`、`push`不檢查引數,一律以`'closed'`失敗;`w-conver-ws`用戶端之`close()`之後,`func`無效、`signal`無效或已中止者仍以其自身之原因失敗.
 - 於輸入之取值器(getter)內呼叫`terminate()`或中止該呼叫之`signal`者,該呼叫分別以`'closed'`、`signal.reason`失敗.
-- `func`、`input`、`data`與回覆經`postMessage`(structured clone)與二進位封包往返;不可複製之輸入(如函數)使呼叫reject `'invalid input: must be serializable'`.
+- `func`、`input`、`data`與回覆經`postMessage`(structured clone)與二進位封包往返;不可複製之輸入(如函數)使呼叫reject `'invalid input: must be serializable'`.各種型別陣列、`DataView`、`ArrayBuffer`以原種類往返(伺服端須為晚於1.0.131之`w-conver-ws`);其餘之轉換規則見`w-conver-ws`之README〈值之往返〉.
 
 ### 權杖與`setToken`
 
@@ -186,12 +186,22 @@ ac.abort()
 
 ### 失敗訊息
 
-reject值與`error`事件值為`w-conver-ws`用戶端之固定詞彙(如`'disconnected'`、`'closed'`、`'timeout'`、`'permission denied'`、`'handler error'`;只見於`error`事件者如`'listener threw'`)或伺服端`pm.reject`之值;中止者為`signal.reason`.本套件另有:`'invalid func: must be a non-empty string'`、`'invalid input: must be serializable'`、`'invalid output: must be serializable'`、`'invalid opt.signal: must be an AbortSignal'`;`'type error: <type>'`為Web Worker收到不明訊息型別時之`error`事件值(經本套件之介面不會發生).
+reject值與`error`事件值為`w-conver-ws`用戶端之固定詞彙(如`'disconnected'`、`'closed'`、`'timeout'`、`'permission denied'`、`'handler error'`;只見於`error`事件者如`'listener threw'`、`'can not connect'`)或伺服端`pm.reject`之值;中止者為`signal.reason`.本套件另有:`'invalid func: must be a non-empty string'`、`'invalid input: must be serializable'`、`'invalid output: must be serializable'`、`'invalid opt.signal: must be an AbortSignal'`;`'type error: <type>'`為Web Worker收到不明訊息型別時之`error`事件值(經本套件之介面不會發生).
+`'can not connect'`表示連不上而**仍在重試**,不是關閉:每一段連不上之期間只發一次,伺服器可連上後自動恢復,等候中之呼叫不因此落定.伺服器之同時連線數已滿者亦同.
 建立用戶端失敗(如給了`w-conver-ws`已移除之`opt.strSplitLength`)時不於建構時拋錯:發`error`事件,其後之呼叫以同一訊息失敗.
 以下於建構時同步拋錯:`'invalid opt: must be a readable object'`(`opt`非一般物件,或其鍵無法列舉)、`'invalid opt.url: must be a ws: or wss: URL string without a fragment'`(給了而無效)、`'invalid opt.token: must be a readable value'`、`'invalid opt.getToken: must be a readable value'`(讀取該鍵時拋錯)、`'invalid opt.getToken: must not be given, use opt.token and setToken()'`、`'invalid opt.token: must be a string'`、`'invalid opt: must be serializable'`(設定含不可structured clone之值,如`Symbol`或內含函數之物件;直接給函數者見〈設定〉)、`'can not create web worker'`、`'crypto.getRandomValues is not available'`(執行環境不提供亂數來源,瀏覽器皆有).`setToken`之引數非字串時同步拋`'invalid token: must be a string'`.
 `'can not create web worker'`表示Web Worker無法使用:瀏覽器建不出Web Worker(`Worker`不存在、建構拋錯)時,直接呼叫與`new`呼叫皆於建構時同步拋出此訊息之`Error`(瀏覽器之原始例外於`err.cause`).Web Worker建立後才載入失敗者(Worker程式碼語法錯誤、頂層求值拋錯、內容安全政策之`worker-src`不允許`blob:`等)建構時無法得知:終止Web Worker,發一次`error`事件,進行中與其後之呼叫皆以此訊息失敗.以Web Worker是否已回報載入完成區分兩階段,載入完成後之未捕捉錯誤本套件不處置(Web Worker續用).
 
 ## Breaking changes
+
+### 晚於1.0.125之版本
+
+內嵌之`w-conver-ws`用戶端更新為1.0.133,線上格式不變,伺服端不必同時升級.
+
+| 項目 | 改前 | 改後 | 使用端該怎麼改 |
+| --- | --- | --- | --- |
+| 資料內之型別陣列(`Uint8Array`以外)、`DataView` | 收到者為一般物件,`BigInt64Array`、`BigUint64Array`被拒 | 收到者為原種類 | 移除自行轉回之程式;伺服端須為晚於1.0.131之`w-conver-ws`,較舊者不能讀這些型別 |
+| 連不上而仍在重試 | 不發`error`事件 | 每一段連不上之期間發一次`error('can not connect')` | 收到`error`即當成已關閉(如另建用戶端)者,排除此詞彙 |
 
 ### 晚於1.0.124之版本
 
